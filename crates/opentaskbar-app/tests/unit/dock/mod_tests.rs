@@ -221,6 +221,7 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("../../../src/dock/dcomp/model.rs"),
         include_str!("../../../src/dock/dcomp/surfaces.rs"),
         include_str!("../../../src/dock/dcomp/text.rs"),
+        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
         include_str!("../../../src/dock/dynamic_island/geometry.rs"),
         include_str!("../../../src/dock/dynamic_island/input.rs"),
         include_str!("../../../src/dock/dynamic_island/model.rs"),
@@ -848,6 +849,7 @@ fn wm_close_path_restores_taskbar_and_quits() {
         include_str!("../../../src/dock/dcomp/model.rs"),
         include_str!("../../../src/dock/dcomp/surfaces.rs"),
         include_str!("../../../src/dock/dcomp/text.rs"),
+        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
         include_str!("../../../src/dock/dynamic_island/geometry.rs"),
         include_str!("../../../src/dock/dynamic_island/input.rs"),
         include_str!("../../../src/dock/dynamic_island/model.rs"),
@@ -948,6 +950,7 @@ fn dock_hotkey_starts_keyboard_navigation_not_focus_mode_toggle() {
         include_str!("../../../src/dock/dcomp/model.rs"),
         include_str!("../../../src/dock/dcomp/surfaces.rs"),
         include_str!("../../../src/dock/dcomp/text.rs"),
+        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
         include_str!("../../../src/dock/dynamic_island/geometry.rs"),
         include_str!("../../../src/dock/dynamic_island/input.rs"),
         include_str!("../../../src/dock/dynamic_island/model.rs"),
@@ -1011,6 +1014,7 @@ fn gesture_timers_and_input_guards_are_wired_to_their_policies() {
         include_str!("../../../src/dock/dcomp/model.rs"),
         include_str!("../../../src/dock/dcomp/surfaces.rs"),
         include_str!("../../../src/dock/dcomp/text.rs"),
+        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
         include_str!("../../../src/dock/dynamic_island/geometry.rs"),
         include_str!("../../../src/dock/dynamic_island/input.rs"),
         include_str!("../../../src/dock/dynamic_island/model.rs"),
@@ -1083,6 +1087,7 @@ fn secondary_docks_use_profile_shelf_and_fullscreen_guard() {
         include_str!("../../../src/dock/dcomp/model.rs"),
         include_str!("../../../src/dock/dcomp/surfaces.rs"),
         include_str!("../../../src/dock/dcomp/text.rs"),
+        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
         include_str!("../../../src/dock/dynamic_island/geometry.rs"),
         include_str!("../../../src/dock/dynamic_island/input.rs"),
         include_str!("../../../src/dock/dynamic_island/model.rs"),
@@ -1160,6 +1165,7 @@ fn mirror_dock_registers_and_releases_its_own_appbar() {
         include_str!("../../../src/dock/dcomp/model.rs"),
         include_str!("../../../src/dock/dcomp/surfaces.rs"),
         include_str!("../../../src/dock/dcomp/text.rs"),
+        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
         include_str!("../../../src/dock/dynamic_island/geometry.rs"),
         include_str!("../../../src/dock/dynamic_island/input.rs"),
         include_str!("../../../src/dock/dynamic_island/model.rs"),
@@ -1228,6 +1234,7 @@ fn window_picker_is_wired_to_app_click_group_row_and_secondary_slot() {
         include_str!("../../../src/dock/dcomp/model.rs"),
         include_str!("../../../src/dock/dcomp/surfaces.rs"),
         include_str!("../../../src/dock/dcomp/text.rs"),
+        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
         include_str!("../../../src/dock/dynamic_island/geometry.rs"),
         include_str!("../../../src/dock/dynamic_island/input.rs"),
         include_str!("../../../src/dock/dynamic_island/model.rs"),
@@ -1299,6 +1306,7 @@ fn native_app_menu_wrappers_are_wired_into_the_context_menu() {
         include_str!("../../../src/dock/dcomp/model.rs"),
         include_str!("../../../src/dock/dcomp/surfaces.rs"),
         include_str!("../../../src/dock/dcomp/text.rs"),
+        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
         include_str!("../../../src/dock/dynamic_island/geometry.rs"),
         include_str!("../../../src/dock/dynamic_island/input.rs"),
         include_str!("../../../src/dock/dynamic_island/model.rs"),
@@ -1379,6 +1387,7 @@ fn picker_is_gated_and_closed_on_session_settings_and_fullscreen() {
             include_str!("../../../src/dock/dcomp/model.rs"),
             include_str!("../../../src/dock/dcomp/surfaces.rs"),
             include_str!("../../../src/dock/dcomp/text.rs"),
+            include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
             include_str!("../../../src/dock/dynamic_island/geometry.rs"),
             include_str!("../../../src/dock/dynamic_island/input.rs"),
             include_str!("../../../src/dock/dynamic_island/model.rs"),
@@ -1453,6 +1462,7 @@ fn session_unlock_releases_physical_modifiers() {
         include_str!("../../../src/dock/dcomp/model.rs"),
         include_str!("../../../src/dock/dcomp/surfaces.rs"),
         include_str!("../../../src/dock/dcomp/text.rs"),
+        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
         include_str!("../../../src/dock/dynamic_island/geometry.rs"),
         include_str!("../../../src/dock/dynamic_island/input.rs"),
         include_str!("../../../src/dock/dynamic_island/model.rs"),
@@ -1768,6 +1778,7 @@ fn dock_production_sources() -> String {
         include_str!("../../../src/dock/dcomp/model.rs"),
         include_str!("../../../src/dock/dcomp/surfaces.rs"),
         include_str!("../../../src/dock/dcomp/text.rs"),
+        include_str!("../../../src/dock/dynamic_island/atmosphere.rs"),
         include_str!("../../../src/dock/dynamic_island/geometry.rs"),
         include_str!("../../../src/dock/dynamic_island/input.rs"),
         include_str!("../../../src/dock/dynamic_island/model.rs"),
@@ -1785,18 +1796,19 @@ fn audio_wheel_is_never_gated_and_menus_use_the_dock_anchor() {
     let code = dock_production_sources();
     let wheel = code.find("fn handle_mouse_wheel(").expect("wheel handler");
     let body = &code[wheel..];
-    let audio = body.find("Some(\"audio\")").expect("audio arm");
+    let wheel_body = &body[..body.find("\n    fn ").unwrap_or(body.len())];
     assert!(
-        !body[..body.find("\n    fn ").unwrap_or(body.len())]
-            .contains("Some(\"audio\" | \"media\")"),
+        wheel_body.contains("Some(\"audio\")"),
+        "audio chip must handle wheel volume"
+    );
+    assert!(
+        !wheel_body.contains("Some(\"audio\" | \"media\")"),
         "media widget must not adjust volume on wheel scroll"
     );
-    let gate = body
-        .find("self.settings.wheel_volume_enabled")
-        .expect("background gate");
-    assert!(
-        audio < gate,
-        "chip volume must not depend on wheel_volume_enabled"
+    assert_eq!(
+        wheel_body.matches("self.apply_volume_wheel(delta)").count(),
+        1,
+        "volume wheel must only trigger over the Audio widget, never over app icons or dock background"
     );
     assert!(code.contains("adjust_volume_wheel(i32::from(delta))"));
     // Both wheel paths are de-duplicated.
