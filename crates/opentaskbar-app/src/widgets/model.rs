@@ -165,6 +165,11 @@ pub struct WidgetRuntime {
     pub(crate) media_palette: Mutex<media_ambient::AmbientPaletteCache>,
     /// Seek-anchored media clock; rejects stale SMTC echoes after a confirmed seek.
     pub(crate) media_timeline: MediaTimeline,
+    /// Pointer-owned seek position while the user drags the timeline; provider samples cannot
+    /// overwrite it. Cleared on release, capture loss, track/session change and media close.
+    pub(crate) media_drag: Option<MediaDrag>,
+    /// Coalesced media seek queue: at most one WinRT seek in flight, latest target wins.
+    pub(crate) media_seek: telemetry::SeekCoalescer,
     /// Monotonic epoch backing every `MediaTimeline` timestamp.
     pub(crate) timeline_epoch: Instant,
     /// 1 s TTL cache for disk / keyboard reads made by chip renderers on every VSync.
@@ -288,6 +293,8 @@ impl WidgetRuntime {
             media_session: Arc::new(Mutex::new(telemetry::MediaSessionSnapshot::default())),
             media_palette: Mutex::new(media_ambient::AmbientPaletteCache::default()),
             media_timeline: MediaTimeline::default(),
+            media_drag: None,
+            media_seek: telemetry::SeekCoalescer::default(),
             timeline_epoch: Instant::now(),
             poll_snapshot: WidgetPollSnapshot::default(),
             speedtest: SpeedTestController::new(),

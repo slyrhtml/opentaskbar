@@ -416,61 +416,61 @@ impl SettingsView {
                 .cloned();
             let key_device = device.clone();
 
-            let mut tile = div()
-                .id(SharedString::from(format!("display-tile-{}", rect.index)))
-                .absolute()
-                .left(px(rect.x))
-                .top(px(rect.y))
-                .w(px(rect.width))
-                .h(px(rect.height))
-                .rounded(px(8.0))
-                .bg(rgba(if is_selected {
-                    t.accent_soft
-                } else {
-                    t.surface
-                }))
-                .border_color(rgba(if is_selected { t.accent } else { t.border }))
-                .when(is_selected, gpui::Styled::border_2)
-                .when(!is_selected, gpui::Styled::border_1)
-                .overflow_hidden()
-                .cursor_pointer()
-                .tab_index(0)
-                .focus({
-                    let ring = t.accent;
-                    move |style| style.border_color(rgba(ring))
-                })
-                .hover({
-                    let hover_border = if is_selected { t.accent } else { t.line_strong };
-                    move |style| style.border_color(rgba(hover_border))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.selected_display = Some(select_device.clone());
-                    cx.notify();
-                }))
-                .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
-                    match ev.keystroke.key.as_str() {
-                        "enter" | "space" => {
-                            this.selected_display = Some(key_device.clone());
+            let mut tile = apply_focus_ring(
+                div()
+                    .id(SharedString::from(format!("display-tile-{}", rect.index)))
+                    .absolute()
+                    .left(px(rect.x))
+                    .top(px(rect.y))
+                    .w(px(rect.width))
+                    .h(px(rect.height))
+                    .rounded(px(8.0))
+                    .bg(rgba(if is_selected {
+                        t.accent_soft
+                    } else {
+                        t.surface
+                    }))
+                    .border_color(rgba(if is_selected { t.accent } else { t.border }))
+                    .when(is_selected, gpui::Styled::border_2)
+                    .when(!is_selected, gpui::Styled::border_1)
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .tab_index(0),
+                t,
+                FocusPolicy::FocusVisible,
+            )
+            .hover({
+                let hover_border = if is_selected { t.accent } else { t.line_strong };
+                move |style| style.border_color(rgba(hover_border))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selected_display = Some(select_device.clone());
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
+                match ev.keystroke.key.as_str() {
+                    "enter" | "space" => {
+                        this.selected_display = Some(key_device.clone());
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                    "left" | "up" => {
+                        if let Some(ref prev) = prev_device {
+                            this.selected_display = Some(prev.clone());
                             cx.notify();
                             cx.stop_propagation();
                         }
-                        "left" | "up" => {
-                            if let Some(ref prev) = prev_device {
-                                this.selected_display = Some(prev.clone());
-                                cx.notify();
-                                cx.stop_propagation();
-                            }
-                        }
-                        "right" | "down" => {
-                            if let Some(ref next) = next_device {
-                                this.selected_display = Some(next.clone());
-                                cx.notify();
-                                cx.stop_propagation();
-                            }
-                        }
-                        _ => {}
                     }
-                }));
+                    "right" | "down" => {
+                        if let Some(ref next) = next_device {
+                            this.selected_display = Some(next.clone());
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                    }
+                    _ => {}
+                }
+            }));
 
             // Single coordinate-based Dynamic Island track along the top edge.
             if show_island_capsule {

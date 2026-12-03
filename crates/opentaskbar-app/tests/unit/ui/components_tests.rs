@@ -460,3 +460,141 @@ fn component_radius_and_opacity_tokens_maintain_hierarchy() {
         assert!(super::CONTROL_INNER_RADIUS > 0.0);
     }
 }
+
+#[test]
+fn widget_card_tokens_preserve_the_existing_optical_metrics() {
+    use super::{spacing, widget_card};
+
+    // The card geometry is tokenized, not redesigned: these are the values the
+    // Settings widget grid was already authored with.
+    assert_eq!(widget_card::PADDING, 13.0);
+    assert_eq!(widget_card::GAP, 10.0);
+    assert_eq!(widget_card::RADIUS, 4.0);
+    assert_eq!(widget_card::COLUMN_GAP, spacing::XL);
+    assert_eq!(widget_card::ACTION_GAP, spacing::XL);
+    assert_eq!(widget_card::TEXT_GAP, spacing::XS);
+    const {
+        assert!(widget_card::MIN_CONTENT_WIDTH > 0.0);
+
+        // Spacing scale stays monotonic; card gaps are anchored to it.
+        assert!(spacing::XS < spacing::SM);
+        assert!(spacing::SM < spacing::MD);
+        assert!(spacing::MD < spacing::LG);
+        assert!(spacing::LG < spacing::XL);
+        assert!(spacing::XL < spacing::XXL);
+    }
+}
+
+#[test]
+fn focus_indicator_token_is_declared_independently_of_line_strong() {
+    let theme = super::UiTheme::new(true);
+    // At the reference palette the two neutral lines coincide, so this commit is
+    // visually inert. Having two fields prevents later border changes from
+    // redefining the accessibility affordance by accident.
+    assert_eq!(theme.focus_indicator, theme.line_strong);
+    assert!(theme.focus_visible);
+    assert!(!theme.with_focus_visible(false).focus_visible);
+}
+
+#[test]
+fn focus_indicator_remains_legible_across_light_dark_oled_and_glass_themes() {
+    use super::UiTheme;
+    use crate::design::tokens::Rgba;
+    use opentaskbar_core::settings::SurfaceBackground;
+
+    let unpack = |c: u32| Rgba::new((c >> 24) as u8, (c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let _guard = crate::design::theme::theme_test_guard();
+
+    for (is_dark, bg) in [
+        (false, SurfaceBackground::Solid),
+        (true, SurfaceBackground::Solid),
+        (true, SurfaceBackground::TrueBlack),
+        (false, SurfaceBackground::None),
+        (true, SurfaceBackground::None),
+    ] {
+        let theme = UiTheme::for_settings_background(is_dark, bg);
+        let ring = unpack(theme.focus_indicator);
+        assert!(ring.a >= 0x70, "focus ring alpha too faint for {bg:?}");
+        for surface_u32 in [theme.surface, theme.surface_muted] {
+            let surface = unpack(surface_u32);
+            let composited = ring.composite_over(surface);
+            assert!(
+                composited.contrast_ratio(surface) >= 3.0,
+                "focus ring contrast below 3.0 for is_dark={is_dark} bg={bg:?}"
+            );
+        }
+    }
+
+    for is_dark in [false, true] {
+        let glass = UiTheme::for_settings_background(is_dark, SurfaceBackground::Glass);
+        let ring = unpack(glass.focus_indicator);
+        assert!(ring.a >= 0x70);
+        assert_ne!(glass.focus_indicator, glass.border);
+    }
+}
+
+#[test]
+fn focus_modality_registry_isolates_windows_and_skips_redundant_repaints() {
+    use super::{FocusModalityRegistry, InputModality};
+
+    let mut reg = FocusModalityRegistry::default();
+    let win1 = 101_u64;
+    let win2 = 202_u64;
+
+    // Unseen windows default to pointer modality without showing rings.
+    assert_eq!(reg.modality(win1), InputModality::Pointer);
+    assert_eq!(reg.modality(win2), InputModality::Pointer);
+    assert!(!reg.set_modality(win1, InputModality::Pointer));
+
+    // Switching win1 to keyboard notifies once and leaves win2 isolated.
+    assert!(reg.set_modality(win1, InputModality::Keyboard));
+    assert!(!reg.set_modality(win1, InputModality::Keyboard));
+    assert_eq!(reg.modality(win1), InputModality::Keyboard);
+    assert_eq!(reg.modality(win2), InputModality::Pointer);
+
+    // Pointer activity in win2 does not clear win1's keyboard state.
+    assert!(reg.set_modality(win2, InputModality::Keyboard));
+    assert!(reg.set_modality(win2, InputModality::Pointer));
+    assert_eq!(reg.modality(win1), InputModality::Keyboard);
+    assert_eq!(reg.modality(win2), InputModality::Pointer);
+
+    // Closing win1 drops only win1's entry.
+    reg.remove_window(win1);
+    assert_eq!(reg.modality(win1), InputModality::Pointer);
+    assert_eq!(reg.window_count(), 1);
+}
+
+#[test]
+fn focus_policy_distinguishes_focus_visible_controls_from_text_inputs() {
+    use super::{FocusPolicy, InputModality, is_keyboard_focus_trigger, should_show_focus_ring};
+
+    assert!(!should_show_focus_ring(
+        FocusPolicy::FocusVisible,
+        InputModality::Pointer
+    ));
+    assert!(should_show_focus_ring(
+        FocusPolicy::FocusVisible,
+        InputModality::Keyboard
+    ));
+    // Text inputs preserve their caret and focus border on pointer clicks as well.
+    assert!(should_show_focus_ring(
+        FocusPolicy::Always,
+        InputModality::Pointer
+    ));
+    assert!(should_show_focus_ring(
+        FocusPolicy::Always,
+        InputModality::Keyboard
+    ));
+
+    for key in [
+        "tab", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "enter", "space",
+    ] {
+        assert!(is_keyboard_focus_trigger(key, false, false, false));
+        assert!(!is_keyboard_focus_trigger(key, true, false, false));
+        assert!(!is_keyboard_focus_trigger(key, false, true, false));
+        assert!(!is_keyboard_focus_trigger(key, false, false, true));
+    }
+    assert!(!is_keyboard_focus_trigger("escape", false, false, false));
+    assert!(!is_keyboard_focus_trigger("shift", false, false, false));
+    assert!(!is_keyboard_focus_trigger("a", false, false, false));
+}

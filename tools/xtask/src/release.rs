@@ -16,7 +16,7 @@ Commands:
   verify     Verify release checksums
   manifests  Generate and verify winget and Scoop manifests
   validate-manifests  Validate generated YAML with winget
-  msi        Build unsigned MSI and language transforms
+  msi        Build unsigned multilingual MSI (embedded language transforms)
   msix       Build unsigned Microsoft Store MSIX
   help       Show help
 
@@ -182,7 +182,7 @@ mod archive;
 mod cli;
 mod descriptors;
 mod doctor;
-mod installer;
+pub(crate) mod installer;
 mod pipeline;
 mod provenance;
 mod store;

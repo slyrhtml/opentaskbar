@@ -512,7 +512,9 @@ fn filter_and_deduplicate_live_apps(
 }
 
 /// Returns `true` when the user opted into OpenTaskBar's custom tray context menu
-/// (`extra["TrayUseCustomMenu"] == true`); defaults to `false` (native tray menu first).
+/// (`extra["TrayUseCustomMenu"] == true`). Defaults to `false`: right-clicking a
+/// background-app row shows only the target's own `GetMenu` / `GetSystemMenu`
+/// menu and opens nothing when the app has no such menu.
 #[must_use]
 pub(crate) fn tray_use_custom_menu(settings: &DockSettings) -> bool {
     settings
@@ -523,6 +525,31 @@ pub(crate) fn tray_use_custom_menu(settings: &DockSettings) -> bool {
                 .or_else(|| v.as_str().map(|s| s.eq_ignore_ascii_case("true")))
         })
         .unwrap_or(false)
+}
+
+/// Which menu a right-clicked background-app row opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppRowMenu {
+    /// The target's own `GetMenu` / `GetSystemMenu` entries.
+    Native,
+    /// OpenTaskBar's menu (explicit `TrayUseCustomMenu` opt-in only).
+    Custom,
+    /// The target exposes no Win32 menu: open nothing instead of our own menu.
+    None,
+}
+
+/// Pure policy for the row context menu. Background apps that draw their own
+/// tray popup expose no `GetMenu` commands, so waiting for native entries and
+/// silently falling back to our menu is what users see as "our menu shows up".
+#[must_use]
+fn app_row_menu(settings: &DockSettings, has_native_menu: bool) -> AppRowMenu {
+    if tray_use_custom_menu(settings) {
+        AppRowMenu::Custom
+    } else if has_native_menu {
+        AppRowMenu::Native
+    } else {
+        AppRowMenu::None
+    }
 }
 
 /// Pure selection of Windows-promoted tray executables not already pinned.
@@ -832,6 +859,32 @@ pub(super) fn show_pinned_app_menu(
     false
 }
 
+/// Shows the target application's own remapped menu and forwards the chosen
+/// command to it.
+fn show_row_native_menu(
+    owner_hwnd: usize,
+    is_dark: bool,
+    settings: &DockSettings,
+    click_point: POINT,
+    app: &BackgroundApp,
+    native_commands: &[(u32, u32)],
+    native_items: Vec<MenuEntry>,
+) {
+    let chosen = menu::with_explicit_menu_origin(click_point, None, || {
+        menu::show_popup_menu_with_anchor(
+            owner_hwnd,
+            is_dark,
+            &native_items,
+            BorderStyle::from_menu_settings(is_dark, settings),
+            None,
+        )
+    })
+    .unwrap_or(0);
+    if let Some((_, command)) = native_commands.iter().find(|(item, _)| *item == chosen) {
+        menu::invoke_native_app_command(app.hwnd, *command);
+    }
+}
+
 fn close_background_app(owner_hwnd: usize, app: &BackgroundApp) {
     if app.hwnd == 0 || app.pid == 0 {
         show_action_error(owner_hwnd, &loc::t("ErrorAppGracefulClose"));
@@ -970,39 +1023,16 @@ pub(super) fn open_background_apps_flyout(
             });
         }
     }
-    // WS-C's `WindowsTray` is the canonical key; older catalogs still ship the
-    // `TraySettings` translation, so keep it as a fallback until WS-F lands the
-    // new key in all 14 locales (same pattern as `page_count_text`).
-    let tray_settings_label = {
-        let label = loc::t("WindowsTray");
-        if label == "WindowsTray" {
-            loc::t("TraySettings")
-        } else {
-            label
-        }
-    };
     blocks.push(FlyoutBlock::Separator);
     blocks.push(FlyoutBlock::ButtonBar(vec![
         (1, loc::t("TaskManager"), false),
-        (2, tray_settings_label, false),
+        (2, loc::t("WindowsTray"), false),
     ]));
 
-    let apps_word = loc::t("LauncherApps").to_lowercase();
     let subtitle = if apps.len() == 1 {
-        let label = loc::t("TrayAppsRunningOne");
-        if label == "TrayAppsRunningOne" {
-            format!("1 {apps_word}")
-        } else {
-            label
-        }
+        loc::t("TrayAppsRunningOne")
     } else {
-        const KEY: &str = "TrayAppsRunningMany";
-        let template = loc::t(KEY);
-        if template == KEY {
-            format!("{} {apps_word}", apps.len())
-        } else {
-            loc::t_fmt(KEY, &[&apps.len().to_string()])
-        }
+        loc::t_fmt("TrayAppsRunningMany", &[&apps.len().to_string()])
     };
     let spec = FlyoutSpec {
         title: loc::t("TrayApps"),
@@ -1019,7 +1049,6 @@ pub(super) fn open_background_apps_flyout(
         let Some((_, Some(app), _)) = rows.get(index) else {
             return false;
         };
-        let use_custom = tray_use_custom_menu(settings);
         let (native_commands, native_items) =
             remap_native_menu_entries(menu::native_app_menu_entries(app.hwnd));
 
@@ -1032,23 +1061,24 @@ pub(super) fn open_background_apps_flyout(
         // SAFETY: `click_point` is a valid out parameter for the system cursor API.
         unsafe { GetCursorPos(&mut click_point) };
 
-        // Default (`!use_custom`): show the target app's native context menu first,
-        // falling back to OpenTaskBar's custom menu only when native entries are unavailable.
-        if !use_custom && !native_items.is_empty() {
-            let chosen = menu::with_explicit_menu_origin(click_point, None, || {
-                menu::show_popup_menu_with_anchor(
+        // Default: show the target app's own menu. Background apps that draw
+        // their own tray popup (Electron, Qt, …) expose nothing through
+        // `GetMenu`, so there the row opens no menu at all instead of ours.
+        match app_row_menu(settings, !native_items.is_empty()) {
+            AppRowMenu::Native => {
+                show_row_native_menu(
                     owner_hwnd,
                     is_dark,
-                    &native_items,
-                    BorderStyle::from_menu_settings(is_dark, settings),
-                    None,
-                )
-            })
-            .unwrap_or(0);
-            if let Some((_, command)) = native_commands.iter().find(|(item, _)| *item == chosen) {
-                menu::invoke_native_app_command(app.hwnd, *command);
+                    settings,
+                    click_point,
+                    app,
+                    &native_commands,
+                    native_items,
+                );
+                return false;
             }
-            return false;
+            AppRowMenu::None => return false,
+            AppRowMenu::Custom => {}
         }
 
         let mut entries = vec![
@@ -1155,10 +1185,29 @@ mod tests;
 #[cfg(test)]
 mod tray_fix_tests {
     use super::{
-        BackgroundApp, TrayIconInfo, apply_promoted_tray_import, collect_promoted_pins,
-        filter_and_deduplicate_live_apps, tray_use_custom_menu,
+        AppRowMenu, BackgroundApp, TrayIconInfo, app_row_menu, apply_promoted_tray_import,
+        collect_promoted_pins, filter_and_deduplicate_live_apps, tray_use_custom_menu,
     };
     use opentaskbar_core::settings::DockSettings;
+
+    /// The background-app row context menu: the target's own menu exclusively
+    /// by default, and nothing at all when the app exposes no Win32 menu.
+    #[test]
+    fn background_rows_open_only_the_targets_own_menu() {
+        let mut settings = DockSettings::default();
+        // Electron / Qt background apps expose no `GetMenu` commands.
+        assert_eq!(app_row_menu(&settings, false), AppRowMenu::None);
+        // A classic Win32 app exposes its own menu even without any commands
+        // marker, so it must be shown rather than replaced by our menu.
+        assert_eq!(app_row_menu(&settings, true), AppRowMenu::Native);
+
+        // The explicit opt-in keeps OpenTaskBar's custom menu available.
+        settings
+            .extra
+            .insert("TrayUseCustomMenu".into(), serde_json::json!(true));
+        assert_eq!(app_row_menu(&settings, false), AppRowMenu::Custom);
+        assert_eq!(app_row_menu(&settings, true), AppRowMenu::Custom);
+    }
 
     #[test]
     fn filter_and_deduplicate_drops_ghosts_and_prefers_valid_discord_entry() {

@@ -114,7 +114,10 @@ impl SettingsView {
                                     this.apply_theme_change(Some(win), true, cx);
                                 }
                                 Err(err) => {
-                                    this.theme_status = loc::t_fmt("ThemeCreationFailed", &[&err]);
+                                    this.theme_status = loc::t_fmt(
+                                        "ThemeCreationFailed",
+                                        &[&localize_theme_error(&err)],
+                                    );
                                     cx.notify();
                                 }
                             }
@@ -138,7 +141,10 @@ impl SettingsView {
                         this.theme_status =
                             match theme_packs::create_theme(Some(&pid), preserve_original_icons) {
                                 Ok(_) => loc::t("ThemePackDuplicated"),
-                                Err(err) => loc::t_fmt("ThemeCreationFailed", &[&err]),
+                                Err(err) => loc::t_fmt(
+                                    "ThemeCreationFailed",
+                                    &[&localize_theme_error(&err)],
+                                ),
                             };
                         cx.notify();
                     });

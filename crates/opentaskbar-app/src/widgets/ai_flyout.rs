@@ -319,9 +319,14 @@ pub fn build_ai_flyout(
         blocks.push(FlyoutBlock::Note(loc::t("AiUsageLimitReached")));
     }
     if !has_data {
-        let fallback = loc::t("AiUsageProviderCliFallback");
-        let hint = ai.map_or(fallback.as_str(), |m| m.signin_hint);
-        blocks.push(FlyoutBlock::Note(loc::t_fmt("AiUsageSignInHint", &[hint])));
+        let note = if id.eq_ignore_ascii_case("aiusage_cursor") {
+            loc::t("ErrorAiUsageCursorSignIn")
+        } else {
+            let fallback = loc::t("AiUsageProviderCliFallback");
+            let hint = ai.map_or(fallback.as_str(), |m| m.signin_hint);
+            loc::t_fmt("AiUsageSignInHint", &[hint])
+        };
+        blocks.push(FlyoutBlock::Note(note));
     }
     blocks.push(FlyoutBlock::Separator);
     blocks.push(FlyoutBlock::ButtonBar(vec![

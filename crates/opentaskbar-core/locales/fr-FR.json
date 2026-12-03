@@ -315,6 +315,7 @@
     "AnimRepeat": "Répétitions",
     "AnimLoop": "Répéter pendant le survol",
     "AnimResetAll": "Réinitialiser toutes les animations",
+    "AnimGenieEffect": "Transition Genie des fenêtres",
     "General": "Général",
     "Appearance": "Apparence",
     "PreviewFlyout": "Aperçu du panneau",
@@ -463,7 +464,7 @@
     "MirrorMainDock": "Refléter le dock principal",
     "MirrorMainDockDescription": "Utiliser la disposition, les applications épinglées et les widgets du dock principal sur les autres écrans.",
     "RevealDockOnWinKey": "Afficher le dock avec la touche Windows",
-    "RevealDockOnWinKeyDescription": "Affiche immédiatement le dock masqué automatiquement lors d'un appui sur la touche Windows.",
+    "RevealDockOnWinKeyDescription": "Affiche immédiatement le dock lors d'un appui sur la touche Windows quand il est masqué automatiquement ou par une application en plein écran.",
     "SecondaryAppsDescription": "Choisissez les fenêtres ouvertes à afficher sur les docks secondaires.",
     "SecondaryAppsCurrent": "Fenêtres de cet écran uniquement",
     "SecondaryAppsAll": "Toutes les fenêtres ouvertes",
@@ -814,7 +815,8 @@
     "DisplayIslandWidgetsDesc": "Choisissez où apparaissent les widgets actifs sans perdre vos placements enregistrés.",
     "DisplayOpenSettings": "Gérer les écrans",
     "DisplaySingleMonitorHint": "Un seul écran connecté. Les options multi-écrans s'activent dès qu'un autre écran est branché.",
-    "DisplayDisconnectedNote": "L'écran principal enregistré ({0}) est déconnecté. Utilisation de l'écran principal jusqu'à sa reconnexion."
+    "DisplayDisconnectedNote": "L'écran principal enregistré ({0}) est déconnecté. Utilisation de l'écran principal jusqu'à sa reconnexion.",
+    "AppGroupDefaultName": "Groupe {0}"
   },
   "widgets": {
     "AiUsageCompact": "Utilisation de l’IA compacte",
@@ -1177,7 +1179,9 @@
     "WidgetApprovalRequired": "Approbation requise",
     "WidgetCountEmpty": "Vide",
     "AiUsageUnknownProvider": "Fournisseur d'IA inconnu",
-    "IslandGapLabel": "Espacement des îlots"
+    "IslandGapLabel": "Espacement des îlots",
+    "HudNumLockOn": "Verr Num ACTIVÉ",
+    "HudNumLockOff": "Verr Num DÉSACTIVÉ"
   },
   "common": {
     "SearchButtonColor": "Couleur de l’icône de recherche",
@@ -1382,7 +1386,10 @@
     "SearchSectionAiAgentMonitor": "Moniteur d'agents IA",
     "SearchSectionBehaviorDisplays": "Comportement et écrans",
     "SearchSectionMotion": "Animations",
-    "SearchSectionLayoutDimensions": "Disposition et dimensions"
+    "SearchSectionLayoutDimensions": "Disposition et dimensions",
+    "ErrorPinAppUnavailable": "Impossible d'épingler l'application. Son exécutable ou raccourci est indisponible.",
+    "ErrorPinBackgroundTargetEmpty": "Impossible d'épingler l'application en arrière-plan. La cible d'épinglage est vide.",
+    "ErrorSaveDockPin": "Impossible d'enregistrer l'épinglage du dock. Vérifiez que le dossier des paramètres est accessible en écriture et réessayez."
   },
   "telemetry": {
     "StorageFree": "{0} Gio libres",

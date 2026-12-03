@@ -121,7 +121,7 @@ jobs:
           tag=$(cargo xtask release tag)
           cargo xtask release build --arch "$arch"
           cargo xtask release msi --arch "$arch" --tag "$tag" --install-tool
-          cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch.msi" --architecture "$arch" --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch-tr-TR.mst"
+          cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch.msi" --architecture "$arch" --smoke-install --transform ":1055"
 
 
   msi-gate:
@@ -203,7 +203,7 @@ jobs:
           cargo xtask release all --tag "$tag" --install-tool --commit "$GITHUB_SHA"
           for arch in x64 x86; do
             cargo xtask gate portable --output-dir artifacts/release --executable-name "OpenTaskbar-$arch.exe" --architecture "$arch"
-            cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch.msi" --architecture "$arch" --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch-tr-TR.mst"
+            cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$tag-win-$arch.msi" --architecture "$arch" --smoke-install --transform ":1055"
           done
           cargo xtask release verify --complete --tag "$tag" --commit "$GITHUB_SHA"
           if command -v winget >/dev/null 2>&1; then

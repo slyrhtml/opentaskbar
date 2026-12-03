@@ -165,6 +165,7 @@ impl DynamicIslandWindow {
             drag_start_page: 0,
             position_key: position_key.to_owned(),
             hovered_btn: None,
+            hovered_media_bar: false,
             pressed_btn: None,
             hovered_chip: None,
             hovered_widget_sub: None,
@@ -208,8 +209,9 @@ impl DynamicIslandWindow {
             hovered_overlay_btn: None,
             pressed_overlay_btn: None,
             presentation: Presentation::Full,
-            revealed: false,
-            pinned: false,
+            revealed: settings.dynamic_island_pinned()
+                && settings.dynamic_island_idle_mode() != DynamicIslandIdleMode::Full,
+            pinned: settings.dynamic_island_pinned(),
             pointer_inside: false,
             privacy_dots: 0,
             waveform_bars: [0; 4],
@@ -260,6 +262,10 @@ impl DynamicIslandWindow {
         self.scale = settings.dynamic_island_scale();
         self.idle_mode = settings.dynamic_island_idle_mode();
         self.closed_display = settings.dynamic_island_closed_display();
+        self.pinned = settings.dynamic_island_pinned();
+        if self.pinned && self.idle_mode != DynamicIslandIdleMode::Full {
+            self.revealed = true;
+        }
         if self.idle_mode != DynamicIslandIdleMode::Minimal {
             self.minimal_text = None;
             self.minimal_is_lyric = false;
@@ -1405,13 +1411,17 @@ impl DynamicIslandWindow {
             let media_detail = if is_media {
                 let snap = self.runtime.get().media_snapshot();
                 let has_media = !snap.title.is_empty();
-                let pos_secs = snap.effective_position_secs_f64().max(0.0).floor() as u64;
-                let dur_secs = snap.effective_duration_secs_f64().max(0.0).round() as u64;
-                let (position_text, duration_text, progress) = if has_media && dur_secs > 0 {
+                let pos_f64 = snap.effective_position_secs_f64().max(0.0);
+                let dur_f64 = snap.effective_duration_secs_f64().max(0.0);
+                let pos_secs = pos_f64.floor() as u64;
+                let dur_secs = dur_f64.round() as u64;
+                let (position_text, duration_text, progress) = if has_media && dur_f64 > 0.0 {
                     (
                         format!("{}:{:02}", pos_secs / 60, pos_secs % 60),
                         format!("{}:{:02}", dur_secs / 60, dur_secs % 60),
-                        Some((pos_secs as f32 / dur_secs as f32).clamp(0.0, 1.0)),
+                        // Fractional ratio: the bar must follow playback sub-second, not step
+                        // once per second.
+                        widgets::media_ext::island_progress_ratio(pos_f64, dur_f64),
                     )
                 } else {
                     ("—".to_owned(), "—".to_owned(), None)
@@ -1425,6 +1435,8 @@ impl DynamicIslandWindow {
                     position_text,
                     duration_text,
                     progress,
+                    can_seek: snap.can_seek,
+                    hovered: self.hovered_media_bar,
                     cover_pixels: snap.cover_pixels,
                     cover_path,
                     artwork_revision: snap.artwork_revision,
@@ -1637,13 +1649,15 @@ impl DynamicIslandWindow {
             if let Some(ref media) = media_detail {
                 let _ = write!(
                     key,
-                    "|media={}|{}|{}|{}|{:?}|{}",
+                    "|media={}|{}|{}|{}|{:?}|{}|{}|{}",
                     media.has_media,
                     media.playing,
                     media.position_text,
                     media.duration_text,
                     media.progress.map(|p| (p * 200.0).round() as u32),
                     media.artwork_revision,
+                    media.hovered,
+                    media.can_seek,
                 );
             }
             if let Some(ref clock) = clock_detail {

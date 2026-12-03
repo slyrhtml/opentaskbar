@@ -213,9 +213,11 @@ fn win_key_gate_rejects_injected_and_modified_taps() {
 
 #[test]
 fn win_key_reveal_gate_decision_table() {
+    // Fullscreen apps suppress the dock in every AutoHideMode — including the
+    // default Disabled — so the Win-key reveal must stay available there too.
     assert!(win_key_reveal_enabled(true, AutoHideMode::Always));
     assert!(win_key_reveal_enabled(true, AutoHideMode::Smart));
-    assert!(!win_key_reveal_enabled(true, AutoHideMode::Disabled));
+    assert!(win_key_reveal_enabled(true, AutoHideMode::Disabled));
     assert!(!win_key_reveal_enabled(false, AutoHideMode::Always));
     assert!(!win_key_reveal_enabled(false, AutoHideMode::Smart));
     assert!(!win_key_reveal_enabled(false, AutoHideMode::Disabled));
@@ -1310,6 +1312,119 @@ fn window_snapshot_and_widget_refresh_are_throttled() {
         Some(now - WIDGET_REFRESH_MIN_INTERVAL),
         now
     ));
+}
+
+#[test]
+fn creation_event_arms_a_bounded_follow_up_chain() {
+    // Regression: creation events precede visibility/title, so the dock must
+    // arm its own short follow-up scan instead of waiting for the 800 ms poll.
+    // The old implementation had no timer: `arm` here is the only arming path.
+    let mut chain = WindowCreationFollowUp::default();
+    assert!(!chain.is_active());
+    let first = chain.arm(false).expect("creation must arm a follow-up");
+    assert!(chain.is_active());
+    assert!(first <= Duration::from_millis(100));
+    assert!(first < WINDOW_SNAPSHOT_MIN_INTERVAL);
+
+    // The sequence terminates: each completion yields the next delay, then None.
+    let mut delays = vec![first];
+    while let Some(next) = chain.on_snapshot() {
+        delays.push(next);
+    }
+    assert!(!chain.is_active());
+    assert!(delays.len() >= 2);
+    assert!(delays.windows(2).all(|w| w[0] < w[1]), "{delays:?}");
+    assert_eq!(chain.on_snapshot(), None);
+    // A settled chain does not re-arm when poked again.
+    assert_eq!(chain.on_snapshot(), None);
+    assert!(!chain.is_active());
+}
+
+#[test]
+fn creation_bursts_coalesce_into_one_bounded_chain() {
+    let mut chain = WindowCreationFollowUp::default();
+    for _ in 0..50 {
+        // Every creation restarts the same chain instead of stacking timers.
+        assert!(chain.arm(false).is_some());
+    }
+    // `arm` already yielded the first follow-up; each completion yields the next.
+    let mut scans = 1;
+    while chain.on_snapshot().is_some() {
+        scans += 1;
+        assert!(scans <= WINDOW_CREATION_FOLLOW_UP_DELAYS.len());
+    }
+    assert_eq!(scans, WINDOW_CREATION_FOLLOW_UP_DELAYS.len());
+}
+
+#[test]
+fn creation_follow_up_defers_during_drag_but_never_loops() {
+    let mut chain = WindowCreationFollowUp::default();
+    chain.arm(false).expect("creation arms a follow-up");
+    // A drag lasting the whole chain: each fire re-arms the same step, bounded
+    // by the number of delays, and never advances the scan index.
+    let mut re_arms = 0;
+    while let Some(delay) = chain.on_drag_deferred() {
+        assert_eq!(delay, WINDOW_CREATION_FOLLOW_UP_DELAYS[0]);
+        assert_eq!(chain.attempt(), 0);
+        re_arms += 1;
+        assert!(re_arms <= WINDOW_CREATION_FOLLOW_UP_DELAYS.len() + 1);
+    }
+    assert_eq!(re_arms, WINDOW_CREATION_FOLLOW_UP_DELAYS.len());
+    assert!(chain.is_active());
+    // Budget spent: the next fire advances (drag ended or not) and the chain
+    // still completes its remaining scans.
+    assert_eq!(
+        chain.on_snapshot(),
+        Some(WINDOW_CREATION_FOLLOW_UP_DELAYS[1])
+    );
+    assert!(chain.is_active());
+}
+
+#[test]
+fn creation_follow_up_resumes_after_drag_ends() {
+    let mut chain = WindowCreationFollowUp::default();
+    chain.arm(false).expect("creation arms a follow-up");
+    assert!(chain.on_drag_deferred().is_some());
+    // Drag ended: the deferred step scans, then the chain advances normally.
+    assert_eq!(
+        chain.on_snapshot(),
+        Some(WINDOW_CREATION_FOLLOW_UP_DELAYS[1])
+    );
+    assert_eq!(
+        chain.current_delay(),
+        Some(WINDOW_CREATION_FOLLOW_UP_DELAYS[1])
+    );
+    assert_eq!(
+        chain.on_snapshot(),
+        Some(WINDOW_CREATION_FOLLOW_UP_DELAYS[2])
+    );
+    assert_eq!(chain.on_snapshot(), None);
+    assert!(!chain.is_active());
+}
+
+#[test]
+fn inactive_creation_chain_defers_nothing() {
+    let mut chain = WindowCreationFollowUp::default();
+    assert_eq!(chain.on_drag_deferred(), None);
+    assert_eq!(chain.current_delay(), None);
+}
+
+#[test]
+fn suspended_dock_arms_no_creation_follow_up() {
+    let mut chain = WindowCreationFollowUp::default();
+    assert_eq!(chain.arm(true), None);
+    assert!(!chain.is_active());
+    assert_eq!(chain.on_snapshot(), None);
+}
+
+#[test]
+fn creation_follow_up_bypasses_poll_throttle_but_poll_keeps_it() {
+    // Event-driven follow-ups request scans explicitly; only the periodic poll
+    // must respect the 750 ms window snapshot throttle.
+    let now = Instant::now();
+    let fresh = Some(now - Duration::from_millis(10));
+    assert!(!window_snapshot_due(fresh, false, now));
+    assert!(!window_snapshot_due(Some(now), true, now));
 }
 
 #[test]

@@ -882,3 +882,84 @@ fn action_row_badge_width_fits_localized_labels_and_clamps() {
         "oversized badge must clamp to 44% of content width, got {huge}"
     );
 }
+
+// --- BUG-04: shared thumb geometry, animated hover, pointer-owned ratio ---
+
+#[test]
+fn thumb_geometry_matches_fill_and_clamps_at_both_ends() {
+    use super::{hover_radius_px, slider_ratio_at, thumb_geometry, thumb_radius_px};
+    let dpi = 1.5_f32;
+    let width = 300.0_f32;
+    let radius = thumb_radius_px(1.0, dpi);
+    let left = thumb_geometry(0.0, width, radius);
+    assert!(
+        (left.center - radius).abs() < 1e-6,
+        "left end inset by radius"
+    );
+    let right = thumb_geometry(1.0, width, radius);
+    assert!((right.center - (width - radius)).abs() < 1e-6);
+    let mid = thumb_geometry(0.5, width, radius);
+    assert!(
+        (mid.center - width * 0.5).abs() < 1e-6,
+        "midpoint is the fill edge"
+    );
+    // Out-of-range ratios clamp to the ends instead of leaving the track.
+    assert_eq!(thumb_geometry(2.0, width, radius).center, right.center);
+    assert_eq!(thumb_geometry(-1.0, width, radius).center, left.center);
+    // Degenerate tracks collapse to the midpoint with a bounded radius.
+    let tiny = thumb_geometry(0.3, 4.0, radius);
+    assert!((tiny.center - 2.0).abs() < 1e-6);
+    assert!(tiny.radius <= 2.0);
+    // Hit-testing is the inverse of the paint geometry (same inset).
+    assert_eq!(slider_ratio_at(left.center, width, radius), 0.0);
+    assert_eq!(slider_ratio_at(right.center, width, radius), 1.0);
+    assert!((slider_ratio_at(mid.center, width, radius) - 0.5).abs() < 1e-6);
+    assert_eq!(hover_radius_px(dpi), root_radius(dpi));
+}
+
+fn root_radius(dpi: f32) -> f32 {
+    super::thumb_radius_px(0.0, dpi)
+}
+
+#[test]
+fn hover_progress_interpolates_monotonically_and_stays_bounded() {
+    use super::hover_progress;
+    // Growing from rest: monotonic, bounded, and exactly 1 after HOVER_MS.
+    let mut previous = 0.0_f32;
+    for step in 0..=12 {
+        let t = hover_progress(true, 0.0, step as f32 * 10.0, 120);
+        assert!(t >= previous - 1e-6 && (0.0..=1.0).contains(&t));
+        previous = t;
+    }
+    assert_eq!(previous, 1.0);
+    // Shrinking continues from a mid value and settles at 0.
+    assert!((hover_progress(false, 0.5, 60.0, 120) - 0.0).abs() < 1e-6);
+    assert!((hover_progress(false, 0.5, 30.0, 120) - 0.25).abs() < 1e-6);
+    // Reduced motion collapses instantly.
+    assert_eq!(hover_progress(true, 0.0, 0.0, 0), 1.0);
+    assert_eq!(hover_progress(false, 0.9, 1.0, 0), 0.0);
+    // Non-finite easing input settles on the target instead of producing NaN.
+    assert_eq!(hover_progress(true, f32::NAN, f32::NAN, 120), 1.0);
+    assert_eq!(hover_progress(false, f32::NAN, f32::NAN, 120), 0.0);
+}
+
+#[test]
+fn seek_drag_uses_start_and_end_events_for_the_media_timeline() {
+    // The widget owns the position between SeekStart and SeekEnd; the drag ratio feeds the
+    // same clamped seek target the provider receives on release.
+    let start = LiveEvent::SeekStart { id: 50, ratio: 0.2 };
+    let release = LiveEvent::SeekEnd {
+        id: 50,
+        ratio: Some(1.4),
+    };
+    match (start, release) {
+        (LiveEvent::SeekStart { id: a, ratio }, LiveEvent::SeekEnd { id: b, ratio: end }) => {
+            assert_eq!((a, b), (50, 50));
+            let end = end.expect("a button-up always carries the release ratio");
+            assert!(ratio.is_finite() && end.is_finite());
+            let target = crate::widgets::media_ext::seek_position_secs(end, 200.0);
+            assert!((target - 200.0).abs() < 1e-6, "release clamps to the end");
+        }
+        _ => panic!("unexpected events"),
+    }
+}

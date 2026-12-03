@@ -1002,7 +1002,7 @@ impl SettingsView {
                 hrow(8.0)
                     .child(ai_brand_badge(
                         "aiusage_opencode",
-                        widgets::ai_provider_color("aiusage_opencode"),
+                        widgets::ai_provider_color_for_theme("aiusage_opencode", is_dark),
                         is_dark,
                     ))
                     .child(hrow(7.0).children(columns.into_iter().take(3).map(
@@ -1043,7 +1043,7 @@ impl SettingsView {
                 hrow(7.0)
                     .child(ai_brand_badge(
                         provider_id,
-                        widgets::ai_provider_color(provider_id),
+                        widgets::ai_provider_color_for_theme(provider_id, is_dark),
                         is_dark,
                     ))
                     .child(vdiv())

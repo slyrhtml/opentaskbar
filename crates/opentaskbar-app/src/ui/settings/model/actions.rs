@@ -46,7 +46,7 @@ impl SettingsView {
                 this.theme_status = match theme_packs::import_theme(&Self::themes_root(), &archive)
                 {
                     Ok(id) => loc::t_fmt("ThemePackImported", &[&id]),
-                    Err(error) => error,
+                    Err(error) => localize_theme_error(&error),
                 };
                 cx.notify();
             },
@@ -69,7 +69,7 @@ impl SettingsView {
                 this.theme_status =
                     match theme_packs::export_theme(&Self::themes_root(), &pack_id, &path) {
                         Ok(()) => loc::t("ThemePackExported"),
-                        Err(error) => error,
+                        Err(error) => localize_theme_error(&error),
                     };
                 cx.notify();
             },
@@ -98,7 +98,7 @@ impl SettingsView {
                 }
             }
             Err(error) => {
-                self.theme_status = error;
+                self.theme_status = localize_theme_error(&error);
             }
         }
         cx.notify();

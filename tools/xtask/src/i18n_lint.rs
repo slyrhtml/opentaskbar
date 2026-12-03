@@ -27,6 +27,9 @@ const TEXT_ARGS: &[(&str, &[usize])] = &[
     ("section_card", &[1]),
     ("setting_row", &[2]),
     ("setting_row_desc", &[2, 3]),
+    ("setting_row_inner", &[3]),
+    ("setting_row_stack", &[2, 3]),
+    ("setting_row_stack_inner", &[2]),
     ("setting_row_with_id", &[5]),
     ("setting_row_with_id_desc", &[5, 6]),
     ("badge", &[1]),
@@ -35,6 +38,16 @@ const TEXT_ARGS: &[(&str, &[usize])] = &[
     ("setting_slider", &[4]),
     ("dropdown_labeled", &[3]),
     ("searchable_dropdown", &[6, 7]),
+    ("MenuEntry::item", &[2]),
+    ("MenuEntry::destructive", &[2]),
+    ("MenuEntry::submenu", &[1]),
+    ("FlyoutBlock::Note", &[0]),
+    ("show_action_error", &[1]),
+    ("open_file", &[0, 1]),
+    ("save_file", &[0, 2]),
+    ("open_folder", &[0]),
+    ("ask_name", &[2, 3]),
+    ("show_info_toast", &[1, 2]),
 ];
 
 /// Detect direct locale-prefix branching in UI code. Passing the active locale
@@ -175,12 +188,22 @@ fn is_symbol(arg: &str) -> bool {
 
 fn literal_keys(text: &str) -> Vec<String> {
     let mut keys = Vec::new();
-    for prefix in ["loc::t(\"", "loc::t_fmt(\""] {
+    for prefix in [
+        "loc::t(\"",
+        "loc::t_fmt(\"",
+        "t_or(\"",
+        "localized_or(\"",
+        "localized(\"",
+    ] {
         let mut search = 0;
         while let Some(index) = text[search..].find(prefix) {
             let start = search + index + prefix.len();
             if let Some(end) = text[start..].find('"') {
-                keys.push(text[start..start + end].to_owned());
+                let candidate = &text[start..start + end];
+                // Skip unit-test placeholder keys that intentionally verify missing-key fallbacks.
+                if candidate != "MissingSettingsLabelForTest" {
+                    keys.push(candidate.to_owned());
+                }
                 search = start + end + 1;
             } else {
                 break;
@@ -696,5 +719,40 @@ let e = loc::language().to_ascii_lowercase();"#;
         assert!(is_bare_literal("\"Save\""));
         assert!(is_symbol("\"▲\""));
         assert!(!is_symbol("\"Save\""));
+    }
+
+    #[test]
+    fn catches_action_error_literals_and_fallback_wrapper_keys() {
+        let source = r#"
+            tray::show_action_error(hwnd, "Could not pin the app.");
+            setting_row_stack(t, None, "Title", "Description", el);
+            MenuEntry::item(1, MenuIcon::None, "Open");
+            MenuEntry::destructive(2, MenuIcon::None, "Terminate");
+            MenuEntry::submenu(MenuIcon::None, "More", vec![]);
+            FlyoutBlock::Note("Empty");
+            let x = t_or("TrayUseCustomMenu", "Use OpenTaskBar tray menu");
+            let y = localized_or("Loading", "Loading...");
+            let z = localized("HudNumLockOn", "Num Lock ON");
+            let t = t_or("MissingSettingsLabelForTest", "ignored");
+        "#;
+        let calls = find_calls(source, "show_action_error");
+        assert_eq!(calls.len(), 1);
+        assert!(is_bare_literal(calls[0].1[1].as_str()));
+        for (name, idx) in [
+            ("setting_row_stack", 2usize),
+            ("setting_row_stack", 3),
+            ("MenuEntry::item", 2),
+            ("MenuEntry::destructive", 2),
+            ("MenuEntry::submenu", 1),
+            ("FlyoutBlock::Note", 0),
+        ] {
+            let found = find_calls(source, name);
+            assert_eq!(found.len(), 1, "expected call for {name}");
+            assert!(is_bare_literal(found[0].1[idx].as_str()));
+        }
+        assert_eq!(
+            literal_keys(source),
+            vec!["TrayUseCustomMenu", "Loading", "HudNumLockOn"]
+        );
     }
 }

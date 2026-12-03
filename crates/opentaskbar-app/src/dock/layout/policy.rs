@@ -550,6 +550,56 @@ pub fn escape_closes_transient(flyout_open: bool, stack_open: bool, island_expan
     flyout_open || stack_open || island_expanded
 }
 
+/// Escape cancels a dock item gesture only while a drag of any kind is active
+/// or armed; otherwise it keeps its ordinary transient-closing behaviour.
+pub const fn escape_cancels_drag(any_drag_active: bool) -> bool {
+    any_drag_active
+}
+
+/// One-shot latch read by the activation branches: a release reported after an
+/// Escape-cancelled gesture must not launch, open, resize or persist anything.
+pub const fn click_after_drag_cancel(suppress: bool) -> bool {
+    !suppress
+}
+
+/// Order restored after a cancelled content-order drag. Cancellation never
+/// commits the previewed order, so the pre-drag order is returned unchanged.
+pub fn cancel_state_after_drag<T: Clone>(begin_order: &[T]) -> Vec<T> {
+    begin_order.to_vec()
+}
+
+/// Index of the first Escape keystroke in `vks`, bounded to `max` steps. Used by
+/// the pure routing policy to collapse a multi-key burst to one Escape edge.
+pub fn first_escape_keydown(vks: &[u16], escape_vk: u16, max: usize) -> Option<usize> {
+    vks.iter().take(max).position(|&vk| vk == escape_vk)
+}
+
+/// True when `hwnd` was created on the calling thread. A `WH_KEYBOARD_LL` hook
+/// runs on the installing thread, which is the dock UI thread, so same-thread
+/// HWNDs are exactly the dock windows it must not duplicate a local Escape for.
+pub const fn keyboard_escape_owns_foreground(
+    foreground_thread: u32,
+    current_thread: u32,
+    foreground_pid: u32,
+    current_pid: u32,
+) -> bool {
+    foreground_thread != 0 && foreground_thread == current_thread && foreground_pid == current_pid
+}
+
+/// Routing decision for the dedicated Escape `WH_KEYBOARD_LL` hook: forward a
+/// real (non-injected) Escape key-down. System key-down (Alt+Esc) is included;
+/// keys held with the Windows/Ctrl modifier are left to the shell.
+pub const fn keyboard_escape_should_route(
+    vk_down: bool,
+    injected: bool,
+    vk: u32,
+    escape_vk: u32,
+    win_down: bool,
+    ctrl_down: bool,
+) -> bool {
+    vk_down && !injected && vk == escape_vk && !win_down && !ctrl_down
+}
+
 /// Where focus goes after a flyout/stack closes (reference focus-return handling).
 pub fn focus_return_target(flyout_open: bool, dock_item: Option<usize>) -> Option<usize> {
     if flyout_open { dock_item } else { None }

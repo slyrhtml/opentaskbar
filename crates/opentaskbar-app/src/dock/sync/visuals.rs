@@ -111,6 +111,7 @@ impl DockState {
             }
             self.hide_progress = if self.target_hidden { 1.0 } else { 0.0 };
             self.hide_vel = 0.0;
+            self.sync_window_input_and_visibility();
             self.scroll_offset = self
                 .scroll_target
                 .clamp(0.0, self.live_scroll_metrics().max_scroll);
@@ -173,6 +174,7 @@ impl DockState {
         ) {
             moving = true;
         }
+        self.sync_window_input_and_visibility();
 
         // Fisheye targets come from the *resting* layout (frozen per hover
         // session) and the budget is computed once per frame: O(N), and the
@@ -844,7 +846,10 @@ impl DockState {
             }
         } else {
             let name = match (target.label.trim(), dragged.label.trim()) {
-                ("", "") => format!("Group {}", self.settings.app_groups.len() + 1),
+                ("", "") => loc::t_fmt(
+                    "AppGroupDefaultName",
+                    &[&(self.settings.app_groups.len() + 1).to_string()],
+                ),
                 (a, "") => a.to_owned(),
                 ("", b) => b.to_owned(),
                 (a, b) => format!("{a} + {b}"),
@@ -950,7 +955,7 @@ impl DockState {
             })
             .collect();
         self.settings.pin_order = Some(order);
-        if let Err(error) = settings::save_to(&settings::settings_path(), &self.settings) {
+        if let Err(error) = self.save_settings_change(&settings::settings_path()) {
             opentaskbar_core::log::error(format!("Could not save dock settings: {error}"));
         } else if self.reload_msg != 0 {
             // SAFETY: PostMessageW queues the existing settings-reload notification.

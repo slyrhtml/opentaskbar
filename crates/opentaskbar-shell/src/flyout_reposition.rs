@@ -38,7 +38,7 @@ pub(crate) use discovery::find_search_windows;
 pub use discovery::{exe_is_start_host, find_search_window, find_start_window, is_valid_hwnd};
 pub use geometry::{
     canvas_local_x, compute_control_center_target, compute_flyout_target, compute_search_target,
-    compute_target, hwnd_is_usable, is_full_screen_canvas, side_flyout_y,
+    compute_target, edge_implied_by_anchor, hwnd_is_usable, is_full_screen_canvas, side_flyout_y,
 };
 pub use input::{
     StartCloseResult, close_is_verified, close_search, close_start, esc_delivery, escape_inputs,
@@ -47,6 +47,8 @@ pub use input::{
 };
 pub use model::{Anchor, CORE_WINDOW_CLASS, EscDelivery, FlyoutKind, START_MENU_EXE};
 pub use state::{anchor_pending, is_anchored, is_enabled, mark_closed, mark_opened, set_enabled};
+#[cfg(test)]
+pub(crate) use workers::{consistent_edge, fast_canvas_eligible};
 pub use workers::{reposition_flyout, reposition_start};
 
 // Test-only aliases: the relocated unit module uses `use super::*` and must see

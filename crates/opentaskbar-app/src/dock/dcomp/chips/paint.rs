@@ -549,10 +549,13 @@ impl DcompEngine {
                     date,
                     weekday,
                 } => {
-                    draw_card(border_rgb)?;
+                    let is_island_bare = chrome == ChipChrome::Bare && width_dips >= 180.0;
+                    if !is_island_bare {
+                        draw_card(border_rgb)?;
+                    }
                     let show_wd = !crate::widgets::clock_weekday_is_redundant(date, weekday);
                     let clock_glyph = icons::named_glyph("Clock").unwrap_or("\u{E823}");
-                    if chrome == ChipChrome::Bare && width_dips >= 180.0 {
+                    if is_island_bare {
                         // Minimized Dynamic Island single-row layout: bold time on the left,
                         // right-aligned date on the opposite end so the 440 DIP capsule stays
                         // balanced and leaves clear vertical room above the page dots.
@@ -699,7 +702,10 @@ impl DcompEngine {
                     condition,
                     today_range,
                 } => {
-                    draw_card(border_rgb)?;
+                    let is_island_bare = chrome == ChipChrome::Bare && width_dips >= 180.0;
+                    if !is_island_bare {
+                        draw_card(border_rgb)?;
+                    }
                     if !*available {
                         let txt_w = measure_text_w(condition, &fmt_11_l);
                         let total = (18.0 + txt_w).min(width_dips - 16.0);

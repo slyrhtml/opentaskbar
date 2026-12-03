@@ -101,6 +101,11 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
                 "",
                 "animation effect mouse-over launch bounce restore attention press close reset",
             ),
+            (
+                "AnimGenieEffect",
+                "",
+                "genie window minimize restore transition",
+            ),
         ],
     );
     // Dock — layout & dimensions
@@ -152,7 +157,11 @@ pub(crate) fn catalog() -> Vec<SettingsSearchEntry> {
         &[
             ("AutoHide", "", "hide smart always never"),
             ("FocusMode", "", "focus mode minimal widgets"),
-            ("RevealDockOnWinKey", "", "windows key reveal show hotkey"),
+            (
+                "RevealDockOnWinKey",
+                "",
+                "windows key reveal show hotkey fullscreen",
+            ),
             ("CurrentDesktopOnly", "", "virtual desktop current only"),
             (
                 "PreviewsEnabled",

@@ -10,6 +10,51 @@
 )]
 use crate::dock::*;
 
+/// True while the one-shot Escape click latch (swallowing the release after a
+/// cancelled dock drag) is armed.
+pub(crate) fn escape_click_latch_pending() -> bool {
+    ESCAPE_CLICK_LATCH.with(std::cell::Cell::get)
+}
+
+/// Disarms the Escape click latch without consuming anything (fresh press edge).
+pub(crate) fn clear_escape_click_latch() {
+    ESCAPE_DRAG_CANCELLED.with(|flag| flag.set(false));
+    ESCAPE_CLICK_LATCH.with(|latch| latch.set(false));
+}
+
+/// Swallows the release that follows an Escape-cancelled drag. The latch only
+/// re-arms while the cancelling Escape key *and* the pressed left button are
+/// still physically down (an auto-repeat inside the same gesture), so a
+/// released button can never leave a latch that eats a later real click.
+pub(crate) fn swallow_escaped_left_release(cancelled_at: Option<Instant>) -> (bool, bool) {
+    if !ESCAPE_CLICK_LATCH.with(|latch| latch.replace(false)) {
+        return (false, false);
+    }
+    let was_cancelled = ESCAPE_DRAG_CANCELLED.with(|flag| flag.replace(false));
+    let now = Instant::now();
+    let cancel_age = cancelled_at.map_or(Duration::MAX, |at| now.saturating_duration_since(at));
+    let escape_held = unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE)) } < 0;
+    let button_down = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON)) } < 0;
+    let rearmed = escape_click_latch_rearmed(cancel_age, escape_held, button_down);
+    if rearmed {
+        let _ = ESCAPE_CLICK_LATCH.try_with(|latch| latch.set(true));
+    }
+    (was_cancelled, rearmed)
+}
+
+/// Pure latch rule: the latch re-arms only for a cancel still inside the same
+/// Escape burst whose left button is still physically pressed. A held Escape
+/// with a released button (or a stale cancel) disarms for good.
+pub(crate) fn escape_click_latch_rearmed(
+    cancel_age: Duration,
+    escape_still_held: bool,
+    button_still_down: bool,
+) -> bool {
+    escape_still_held
+        && button_still_down
+        && cancel_age < Duration::from_millis(ESCAPE_BURST_GUARD_MS)
+}
+
 impl DockState {
     /// Handles Win32 `"SHELLHOOK"` messages (`HSHELL_WINDOWDESTROYED` / `HSHELL_FLASH` /
     /// `HSHELL_WINDOWACTIVATED` / `HSHELL_RUDEAPPACTIVATED`) for instant close detection,
@@ -28,6 +73,7 @@ impl DockState {
                 self.request_window_snapshot_for_creation();
             }
             HSHELL_WINDOWDESTROYED_CODE => {
+                self.forget_genie_window(target_hwnd);
                 if self.is_suspended() || self.drag.is_some() {
                     return;
                 }
@@ -240,10 +286,7 @@ impl DockState {
 
     pub(crate) fn set_dock_pin(&mut self, slot_index: usize, path: &str, pinned: bool) {
         if pinned && pins::pin_from_path(path).is_none() {
-            tray::show_action_error(
-                self.hwnd,
-                "Could not pin the app. Its executable or shortcut is unavailable.",
-            );
+            tray::show_action_error(self.hwnd, &loc::t("ErrorPinAppUnavailable"));
             return;
         }
         let settings_path = settings::settings_path();
@@ -306,10 +349,7 @@ impl DockState {
     pub(crate) fn set_background_pin(&mut self, path: &str, pinned: bool) {
         // Pin keys can be `guid:` / `path:` / AppsFolder specs, not just existing files.
         if path.trim().is_empty() {
-            tray::show_action_error(
-                self.hwnd,
-                "Could not pin the background app. The pin target is empty.",
-            );
+            tray::show_action_error(self.hwnd, &loc::t("ErrorPinBackgroundTargetEmpty"));
             return;
         }
         let mut next = settings::load_from(&settings::settings_path());
@@ -318,11 +358,12 @@ impl DockState {
     }
 
     pub(crate) fn save_pin_change(&mut self, next: &DockSettings) {
-        if settings::save_to(&settings::settings_path(), next).is_err() {
-            tray::show_action_error(
-                self.hwnd,
-                "Could not save the dock pin. Check that the settings folder is writable and try again.",
-            );
+        // `next` already carries only the pin/list edits made here (callers start
+        // from a fresh disk read), so it is a direct snapshot, not a partial diff.
+        self.settings.clone_from(next);
+        if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+            opentaskbar_core::log::error(format!("Could not save dock pin change: {error}"));
+            tray::show_action_error(self.hwnd, &loc::t("ErrorSaveDockPin"));
             return;
         }
 
@@ -460,10 +501,9 @@ impl DockState {
             // picks up any app pins added in the same drop.
             self.save_and_reload_settings();
         } else if added {
-            let _ = opentaskbar_core::settings::save_to(
-                &opentaskbar_core::settings::settings_path(),
-                &self.settings,
-            );
+            if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                opentaskbar_core::log::error(format!("Could not save dock pins: {error}"));
+            }
             self.pins = load_effective_pins(&self.settings);
             self.sync_slots(false);
             self.update_visuals();

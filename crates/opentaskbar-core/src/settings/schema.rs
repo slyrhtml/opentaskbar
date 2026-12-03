@@ -967,3 +967,106 @@ pub fn save_to(path: &Path, settings: &DockSettings) -> std::io::Result<()> {
         ));
     })
 }
+
+/// Merges the edits made between `baseline` and `edited` onto a newer `latest`
+/// on-disk state, so changes another process wrote after `baseline` are kept.
+///
+/// Several OpenTaskbar windows share one `settings.json` (dock, Settings, island).
+/// Every writer keeps an in-memory snapshot; writing that snapshot wholesale loses
+/// any edit another window persisted in between. Callers pass the snapshot they
+/// loaded (`baseline`), their edited copy, and the freshly re-read file (`latest`).
+/// Maps merge by key, so unrelated entries of the same object survive; replaced
+/// scalars and arrays take the edited value.
+pub fn merge_edited_settings(
+    baseline: &DockSettings,
+    edited: &DockSettings,
+    latest: DockSettings,
+) -> serde_json::Result<DockSettings> {
+    if baseline == edited {
+        return Ok(latest);
+    }
+    if *baseline == latest {
+        return Ok(edited.clone());
+    }
+
+    fn apply_edits(baseline: &Value, edited: Value, latest: &mut Value) {
+        if baseline == &edited {
+            return;
+        }
+        match (baseline, edited, latest) {
+            (Value::Object(baseline), Value::Object(edited), Value::Object(latest)) => {
+                for key in baseline.keys().filter(|key| !edited.contains_key(*key)) {
+                    if let (Some(Value::Object(old)), Some(Value::Object(current))) =
+                        (baseline.get(key), latest.get_mut(key))
+                    {
+                        current.retain(|entry, _| !old.contains_key(entry));
+                        if current.is_empty() {
+                            latest.remove(key);
+                        }
+                    } else {
+                        latest.remove(key);
+                    }
+                }
+                for (key, value) in edited {
+                    match baseline.get(&key) {
+                        Some(old) if old == &value => {}
+                        Some(old) => {
+                            apply_edits(old, value, latest.entry(key).or_insert(Value::Null));
+                        }
+                        None if value.is_object() => {
+                            apply_edits(
+                                &Value::Object(Map::new()),
+                                value,
+                                latest.entry(key).or_insert(Value::Null),
+                            );
+                        }
+                        None => {
+                            latest.insert(key, value);
+                        }
+                    }
+                }
+            }
+            (_, edited, latest) => *latest = edited,
+        }
+    }
+
+    let enabled_widgets = merge_widget_membership(
+        &baseline.enabled_widgets,
+        &edited.enabled_widgets,
+        &latest.enabled_widgets,
+    );
+    let installed_widgets = merge_widget_membership(
+        &baseline.installed_widgets,
+        &edited.installed_widgets,
+        &latest.installed_widgets,
+    );
+    let mut merged = serde_json::to_value(latest)?;
+    apply_edits(
+        &serde_json::to_value(baseline)?,
+        serde_json::to_value(edited)?,
+        &mut merged,
+    );
+    let mut merged: DockSettings = serde_json::from_value(merged)?;
+    merged.enabled_widgets = enabled_widgets;
+    merged.installed_widgets = installed_widgets;
+    Ok(merged)
+}
+
+fn merge_widget_membership(
+    baseline: &[String],
+    edited: &[String],
+    latest: &[String],
+) -> Vec<String> {
+    let baseline = canonical_widget_list(baseline);
+    let edited = canonical_widget_list(edited);
+    let mut merged = canonical_widget_list(latest);
+    let contains =
+        |ids: &[String], id: &str| ids.iter().any(|known| known.eq_ignore_ascii_case(id));
+    merged.retain(|id| !contains(&baseline, id) || contains(&edited, id));
+    for id in edited {
+        if !contains(&baseline, &id) && !contains(&merged, &id) {
+            merged.push(id);
+        }
+    }
+    merged
+}

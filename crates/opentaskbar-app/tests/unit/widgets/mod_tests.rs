@@ -1164,7 +1164,15 @@ fn island_detail_spec_covers_builtin_catalog_widgets_with_localized_titles() {
             "title for {id} must be localized, got {}",
             spec.title
         );
-        assert!(!spec.rows.is_empty(), "rows must not be empty for {id}");
+        if id == "media" {
+            assert_eq!(
+                spec.actions.len(),
+                3,
+                "media must expose 3 transport actions"
+            );
+        } else {
+            assert!(!spec.rows.is_empty(), "rows must not be empty for {id}");
+        }
         assert!(spec.rows.len() <= 4, "too many rows for {id}");
         assert!(spec.actions.len() <= 3, "too many actions for {id}");
         assert_eq!(spec.has_full_flyout, widget_has_flyout(id));

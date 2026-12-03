@@ -315,6 +315,7 @@
     "AnimRepeat": "Ripetizioni",
     "AnimLoop": "Ripeti finché il puntatore è sopra",
     "AnimResetAll": "Ripristina tutte le animazioni",
+    "AnimGenieEffect": "Transizione delle finestre Genie",
     "General": "Generale",
     "Appearance": "Aspetto",
     "PreviewFlyout": "Anteprima pannello",
@@ -463,7 +464,7 @@
     "MirrorMainDock": "Duplica il dock principale",
     "MirrorMainDockDescription": "Usa layout, app aggiunte e widget del dock principale sugli altri schermi.",
     "RevealDockOnWinKey": "Mostra il dock premendo il tasto Windows",
-    "RevealDockOnWinKeyDescription": "Mostra subito il dock nascosto automaticamente quando si preme il tasto Windows.",
+    "RevealDockOnWinKeyDescription": "Mostra subito il dock quando si preme il tasto Windows mentre è nascosto dall'occultamento automatico o da un'app a schermo intero.",
     "SecondaryAppsDescription": "Scegli quali finestre aperte visualizzare sui dock secondari.",
     "SecondaryAppsCurrent": "Solo finestre su questo schermo",
     "SecondaryAppsAll": "Tutte le finestre aperte",
@@ -814,7 +815,8 @@
     "DisplayIslandWidgetsDesc": "Scegli dove mostrare i widget attivi senza perdere le assegnazioni salvate.",
     "DisplayOpenSettings": "Gestisci schermi",
     "DisplaySingleMonitorHint": "Uno schermo collegato. Le opzioni multischermo si attivano collegando un altro monitor.",
-    "DisplayDisconnectedNote": "Lo schermo principale salvato ({0}) è scollegato. Uso lo schermo principale finché non viene ricollegato."
+    "DisplayDisconnectedNote": "Lo schermo principale salvato ({0}) è scollegato. Uso lo schermo principale finché non viene ricollegato.",
+    "AppGroupDefaultName": "Gruppo {0}"
   },
   "widgets": {
     "AiUsageCompact": "Utilizzo IA compatto",
@@ -1177,7 +1179,9 @@
     "WidgetApprovalRequired": "Approvazione richiesta",
     "WidgetCountEmpty": "Vuoto",
     "AiUsageUnknownProvider": "Fornitore IA sconosciuto",
-    "IslandGapLabel": "Distanza tra isole"
+    "IslandGapLabel": "Distanza tra isole",
+    "HudNumLockOn": "Bloc Num ATTIVO",
+    "HudNumLockOff": "Bloc Num DISATTIVATO"
   },
   "common": {
     "SearchButtonColor": "Colore dell’icona di ricerca",
@@ -1382,7 +1386,10 @@
     "SearchSectionAiAgentMonitor": "Monitor degli agenti IA",
     "SearchSectionBehaviorDisplays": "Comportamento e schermi",
     "SearchSectionMotion": "Animazioni",
-    "SearchSectionLayoutDimensions": "Layout e dimensioni"
+    "SearchSectionLayoutDimensions": "Layout e dimensioni",
+    "ErrorPinAppUnavailable": "Impossibile bloccare l'app. Il relativo file eseguibile o collegamento non è disponibile.",
+    "ErrorPinBackgroundTargetEmpty": "Impossibile bloccare l'app in background. La destinazione da bloccare è vuota.",
+    "ErrorSaveDockPin": "Impossibile salvare l'elemento bloccato nel dock. Verifica che la cartella delle impostazioni sia scrivibile e riprova."
   },
   "telemetry": {
     "StorageFree": "{0} GiB disponibili",

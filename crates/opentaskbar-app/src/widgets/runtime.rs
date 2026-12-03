@@ -249,6 +249,9 @@ impl WidgetRuntime {
     /// math, no COM/I/O) so it can run on every `tick()` even between 1 s polls.
     fn sync_media_timeline(&mut self) -> bool {
         let mut playing = false;
+        // A different (or empty) provider identity while a drag is live means it switched away
+        // underneath the pointer; abandon the drag instead of seeking another item.
+        self.clear_stale_media_drag();
         if let Ok(guard) = self.media_session.lock() {
             playing = guard.playing;
             let now = self.now_secs();
@@ -260,6 +263,8 @@ impl WidgetRuntime {
     }
 
     /// SMTC snapshot with the extrapolated fractional and integer playback positions applied.
+    /// While the user drags the media timeline the pointer-owned position wins, so a 1 Hz
+    /// provider refresh can never move the thumb away from the pointer.
     pub(crate) fn media_snapshot(&self) -> telemetry::MediaSessionSnapshot {
         let mut snap = self
             .media_session
@@ -268,10 +273,90 @@ impl WidgetRuntime {
             .map(|guard| guard.clone())
             .unwrap_or_default();
         let now = self.now_secs();
-        let pos_f64 = media_ext::displayed_position_secs_f64(&self.media_timeline, &snap, now);
+        let pos_f64 = media_ext::displayed_position_with_drag(
+            &self.media_timeline,
+            &snap,
+            self.media_drag.as_ref(),
+            now,
+        );
         snap.position_secs_f64 = pos_f64;
         snap.position_secs = pos_f64.floor().max(0.0) as u64;
         snap
+    }
+
+    /// Marks a new pointer position for the active drag (no seek is sent; the UI owns it).
+    pub(crate) fn update_media_drag(&mut self, ratio: f32) {
+        if let Some(drag) = self.media_drag.as_mut() {
+            drag.update(ratio);
+        }
+    }
+
+    /// Ends the drag: anchors the released position on the timeline (so a stale provider echo
+    /// cannot rewind it) and returns the final seek target the caller must send.
+    pub(crate) fn release_media_drag(&mut self) -> Option<f64> {
+        let drag = self.media_drag.take()?;
+        self.media_timeline.end_drag_hold();
+        let now = self.now_secs();
+        if !drag.duration_secs.is_finite() || drag.duration_secs <= 0.0 {
+            return None;
+        }
+        media_ext::confirm_seek(&mut self.media_timeline, drag.position_secs, now);
+        Some(drag.position_secs)
+    }
+
+    /// True when the live provider has no media or moved to another track/session, so a drag in
+    /// progress no longer refers to it.
+    fn media_drag_is_stale(&self) -> bool {
+        self.media_session.lock().is_ok_and(|guard| {
+            let identity = guard.session_identity();
+            guard.title.is_empty()
+                || self.media_drag.is_some_and(|drag| {
+                    !drag.matches(&identity) && !self.media_timeline.matches_identity(&identity)
+                })
+        })
+    }
+
+    /// Abandons the drag without seeking (capture loss, new track, widget disabled).
+    pub(crate) fn cancel_media_drag(&mut self) {
+        if self.media_drag.take().is_some() {
+            self.media_timeline.end_drag_hold();
+        }
+    }
+
+    /// Clears a drag whose track/session went away (no seek is sent).
+    pub(crate) fn clear_stale_media_drag(&mut self) {
+        if self.media_drag_is_stale() {
+            self.cancel_media_drag();
+        }
+    }
+
+    /// Coalesced seek queue: dispatches at most one background seek and keeps the newest
+    /// target pending. Returns `true` when a worker started.
+    pub(crate) fn seek_media_coalesced(&mut self, target_secs: f64) -> bool {
+        let now = Instant::now();
+        if self.media_seek.stalled(now)
+            && let Some(next) = self.media_seek.complete(now)
+        {
+            telemetry::request_media_seek(next);
+            return true;
+        }
+        match self.media_seek.request(target_secs, now) {
+            Some(target) => telemetry::request_media_seek(target),
+            None => false,
+        }
+    }
+
+    /// Releases the in-flight seek slot from the 1 Hz tick so a request that raced a release
+    /// can never wait longer than one tick. Issues the accumulated latest target if any.
+    pub(crate) fn drain_media_seek(&mut self) -> bool {
+        let now = Instant::now();
+        if !self.media_seek.in_flight() || !self.media_seek.stalled(now) {
+            return false;
+        }
+        match self.media_seek.complete(now) {
+            Some(next) => telemetry::request_media_seek(next),
+            None => false,
+        }
     }
 
     /// Animation-only tick. The battery wave phase is derived from `battery_anim_start` inside
@@ -397,6 +482,9 @@ impl WidgetRuntime {
                 .get_or_insert_with(|| Box::new(lyrics::LyricsCache::new()));
         } else if let Some(mut cache) = self.lyrics.take() {
             cache.clear();
+        }
+        if !settings.is_widget_enabled("media") {
+            self.cancel_media_drag();
         }
     }
 
@@ -687,6 +775,7 @@ impl WidgetRuntime {
         if !need_media {
             telemetry::clear_media_session(&self.media_session);
             self.media_timeline = MediaTimeline::default();
+            self.cancel_media_drag();
         }
         if !need_media || !settings.media_waveform_enabled() {
             media_ext::release_audio_meter_cache();
@@ -725,6 +814,7 @@ impl WidgetRuntime {
         // between 1 s poll ticks so `media_snapshot()` never observes an identity lag.
         if need_media {
             self.sync_media_timeline();
+            self.drain_media_seek();
         }
 
         // `refresh_widgets` also runs on hover/click; those calls must not re-sample COM,

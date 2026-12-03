@@ -176,6 +176,10 @@ pub fn blend_rgb(from: u32, to: u32, t: f32) -> u32 {
 }
 
 /// Shared slider track + filled bar + halo + circular thumb painter (`AudioSliderSection` & `SeekSlider`).
+///
+/// `hot_t` is the animated hover/drag intensity in `0.0..=1.0`; the thumb radius interpolates
+/// between the resting and hot sizes so the growth never snaps. The thumb centre comes from
+/// [`thumb_geometry`], the same function used for hit-testing.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_slider_track(
     d2d: &DcD2d,
@@ -183,7 +187,7 @@ pub fn draw_slider_track(
     width: f32,
     mid_y: f32,
     ratio: f32,
-    hot: bool,
+    hot_t: f32,
     dpi: f32,
     track_col: D2D1_COLOR_F,
     fill_col: D2D1_COLOR_F,
@@ -213,13 +217,116 @@ pub fn draw_slider_track(
             fill_col,
         );
     }
-    let thumb_r = if hot { sf(6.5) } else { sf(5.5) };
-    let tx = (left + fill_w).clamp(left + thumb_r, left + width - thumb_r);
-    if hot {
-        d2d.fill_circle(tx, mid_y, thumb_r + sf(3.5), thumb_halo);
+    let hot_t = if hot_t.is_finite() {
+        hot_t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let thumb = thumb_geometry(ratio, width, thumb_radius_px(hot_t, dpi));
+    let thumb_r = thumb.radius;
+    if hot_t > 0.0 {
+        d2d.fill_circle(
+            left + thumb.center,
+            mid_y,
+            thumb_r + sf(3.5) * hot_t,
+            thumb_halo,
+        );
     }
-    d2d.fill_circle(tx, mid_y, thumb_r, thumb_core);
-    d2d.stroke_circle(tx, mid_y, thumb_r, ring_col, sf(1.6).max(1.2));
+    d2d.fill_circle(left + thumb.center, mid_y, thumb_r, thumb_core);
+    d2d.stroke_circle(
+        left + thumb.center,
+        mid_y,
+        thumb_r,
+        ring_col,
+        sf(1.6).max(1.2),
+    );
+}
+
+/// Resting thumb radius (5.5 DIP) and hot thumb radius (6.5 DIP) blended by `hot_t`.
+pub fn thumb_radius_px(hot_t: f32, dpi: f32) -> f32 {
+    let hot_t = if hot_t.is_finite() {
+        hot_t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (5.5 + (6.5 - 5.5) * hot_t) * dpi
+}
+
+/// Thumb centre and radius for a track of `width` physical pixels. The centre follows the
+/// fill edge exactly and is inset by the radius at both ends, so the painted thumb and the
+/// hit-test (`slider_ratio_at`) can never diverge; a track narrower than the thumb collapses
+/// to its midpoint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ThumbGeometry {
+    /// Offset of the thumb centre from the track's left edge (physical pixels).
+    pub center: f32,
+    pub radius: f32,
+}
+
+pub fn thumb_geometry(ratio: f32, width: f32, radius: f32) -> ThumbGeometry {
+    let width = if width.is_finite() {
+        width.max(0.0)
+    } else {
+        0.0
+    };
+    let radius = if radius.is_finite() {
+        radius.max(0.0)
+    } else {
+        0.0
+    };
+    let ratio = if ratio.is_finite() {
+        ratio.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if width <= radius * 2.0 {
+        return ThumbGeometry {
+            center: width * 0.5,
+            radius: radius.min(width * 0.5),
+        };
+    }
+    ThumbGeometry {
+        center: (width * ratio).clamp(radius, width - radius),
+        radius,
+    }
+}
+
+/// Pointer x (physical pixels, relative to the track) → ratio in `0.0..=1.0`, derived from the
+/// same thumb inset the painter uses.
+pub fn slider_ratio_at(x: f32, width: f32, radius: f32) -> f32 {
+    let width = if width.is_finite() {
+        width.max(0.0)
+    } else {
+        0.0
+    };
+    if width <= radius * 2.0 || !x.is_finite() {
+        return 0.0;
+    }
+    ((x - radius) / (width - radius * 2.0)).clamp(0.0, 1.0)
+}
+
+/// Physical resting thumb radius used for slider hit-testing (see [`thumb_geometry`]).
+pub fn hover_radius_px(dpi: f32) -> f32 {
+    thumb_radius_px(0.0, dpi)
+}
+
+/// Linear eased progress of a hover animation: `elapsed_ms` over `duration_ms`, clamped.
+pub fn hover_progress(hot: bool, current: f32, elapsed_ms: f32, duration_ms: u32) -> f32 {
+    let target = if hot { 1.0 } else { 0.0 };
+    let current = if current.is_finite() {
+        current.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if duration_ms == 0 {
+        return target;
+    }
+    let step = (elapsed_ms / duration_ms as f32).clamp(0.0, 1.0);
+    if target > current {
+        (current + step).min(target)
+    } else {
+        (current - step).max(target)
+    }
 }
 
 /// Background-app row: `[app | pin | stop | close]`.

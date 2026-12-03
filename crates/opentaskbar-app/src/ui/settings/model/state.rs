@@ -20,7 +20,7 @@ fn settings_for_save(
         return Ok(edited.clone());
     }
     match settings::try_load_from(path) {
-        Ok(latest) => merge_settings(baseline, edited, latest)
+        Ok(latest) => settings::merge_edited_settings(baseline, edited, latest)
             .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(edited.clone()),
         Err(err) => Err(err),
@@ -39,108 +39,24 @@ fn write_settings_change(
     Ok(next)
 }
 
-fn merge_settings(
-    baseline: &DockSettings,
-    edited: &DockSettings,
-    latest: DockSettings,
-) -> serde_json::Result<DockSettings> {
-    if baseline == edited {
-        return Ok(latest);
-    }
-    if *baseline == latest {
-        return Ok(edited.clone());
-    }
-
-    // Apply only edits made in this window to the current disk state. Merge maps by key
-    // so, for example, changes to different widget placements can coexist.
-    fn apply_edits(baseline: &Value, edited: Value, latest: &mut Value) {
-        if baseline == &edited {
-            return;
-        }
-        match (baseline, edited, latest) {
-            (Value::Object(baseline), Value::Object(edited), Value::Object(latest)) => {
-                for key in baseline.keys().filter(|key| !edited.contains_key(*key)) {
-                    if let (Some(Value::Object(old)), Some(Value::Object(current))) =
-                        (baseline.get(key), latest.get_mut(key))
-                    {
-                        current.retain(|entry, _| !old.contains_key(entry));
-                        if current.is_empty() {
-                            latest.remove(key);
-                        }
-                    } else {
-                        latest.remove(key);
-                    }
-                }
-                for (key, value) in edited {
-                    match baseline.get(&key) {
-                        Some(old) if old == &value => {}
-                        Some(old) => {
-                            apply_edits(old, value, latest.entry(key).or_insert(Value::Null));
-                        }
-                        None if value.is_object() => {
-                            apply_edits(
-                                &Value::Object(Map::new()),
-                                value,
-                                latest.entry(key).or_insert(Value::Null),
-                            );
-                        }
-                        None => {
-                            latest.insert(key, value);
-                        }
-                    }
-                }
-            }
-            (_, edited, latest) => *latest = edited,
-        }
-    }
-
-    let enabled_widgets = merge_widget_membership(
-        &baseline.enabled_widgets,
-        &edited.enabled_widgets,
-        &latest.enabled_widgets,
-    );
-    let installed_widgets = merge_widget_membership(
-        &baseline.installed_widgets,
-        &edited.installed_widgets,
-        &latest.installed_widgets,
-    );
-    let mut merged = serde_json::to_value(latest)?;
-    apply_edits(
-        &serde_json::to_value(baseline)?,
-        serde_json::to_value(edited)?,
-        &mut merged,
-    );
-    let mut merged: DockSettings = serde_json::from_value(merged)?;
-    merged.enabled_widgets = enabled_widgets;
-    merged.installed_widgets = installed_widgets;
-    Ok(merged)
-}
-
-fn merge_widget_membership(
-    baseline: &[String],
-    edited: &[String],
-    latest: &[String],
-) -> Vec<String> {
-    let baseline = settings::canonical_widget_list(baseline);
-    let edited = settings::canonical_widget_list(edited);
-    let mut merged = settings::canonical_widget_list(latest);
-    let contains =
-        |ids: &[String], id: &str| ids.iter().any(|known| known.eq_ignore_ascii_case(id));
-    merged.retain(|id| !contains(&baseline, id) || contains(&edited, id));
-    for id in edited {
-        if !contains(&baseline, &id) && !contains(&merged, &id) {
-            merged.push(id);
-        }
-    }
-    merged
-}
-
 impl SettingsView {
     pub(crate) fn new(settings: DockSettings, window: &mut Window, cx: &mut Context<Self>) -> Self {
         fonts::apply_settings(&settings);
         sync_from_settings(&settings);
         let focus = cx.focus_handle();
         focus.focus(window);
+        let window_id = window_id_u64(window);
+        let _ = set_window_focus_modality(window_id, InputModality::Pointer, cx);
+        cx.on_window_closed(move |app| {
+            if !app
+                .windows()
+                .iter()
+                .any(|open| open.window_id().as_u64() == window_id)
+            {
+                remove_window_focus_modality(window_id, app);
+            }
+        })
+        .detach();
         let widget_runtime = widgets::WidgetRuntime::with_settings(&settings);
         // Settings previews render cached values and fixtures; do not start widget
         // telemetry polling just because the Settings window was opened.
@@ -351,7 +267,9 @@ impl SettingsView {
         if latest == self.saved_settings {
             return;
         }
-        if let Ok(merged) = merge_settings(&self.saved_settings, &self.settings, latest.clone()) {
+        if let Ok(merged) =
+            settings::merge_edited_settings(&self.saved_settings, &self.settings, latest.clone())
+        {
             let weather_changed = self.settings.weather_city != merged.weather_city
                 || self.settings.active_profile != merged.active_profile
                 || self.settings.language != merged.language;

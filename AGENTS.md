@@ -15,6 +15,17 @@ These rules apply to all automated contributors and all changes in this reposito
 - Never create temporary files in the repository root. Use ignored directories such as `tmp/`, `.tmp/`, `build/`, `dist/`, `.cache/` or `logs/` as appropriate; follow existing repository conventions.
 - Never discard unrelated changes, force-push shared branches, or use destructive cleanup commands. Remove only your own clean worktree after verifying its changes are integrated and cleanup is authorized.
 
+## Branch, worktree and integration workflow
+
+- `master` is the single permanent development and integration branch on the remote; do not create long-lived feature branches.
+- Parallel work happens in up to four temporary worktrees created with `git worktree add --detach <path> master`. Keep them outside the repository in one central directory (`D:\projects\OpenTaskbar-worktrees\agent-01` … `agent-04` on Windows); reuse an empty worktree for a new task instead of creating unlimited new ones.
+- Never create a new branch inside a worktree; agents commit on the detached HEAD.
+- The coordinating agent is the only writer to `master`: it verifies each worktree commit, orders the changes by dependency, cherry-picks them onto `master` in order, resolves conflicts semantically (never by dropping hunks), and re-runs every required check on the integrated result.
+- Agents never push, never create or merge pull requests, and never modify branch protection. Remote `master` is pushed only after independent review and explicit user approval.
+- No two agents edit the same files concurrently; if tasks overlap, serialize them.
+- A worktree is not reset or removed until its commits are cherry-picked and verified on `master`.
+- Uncommitted work is snapshotted (patch in an ignored directory such as `tmp/`) before any ref or worktree operation that could discard it.
+
 ## Scope and review
 
 - Make minimal, focused changes. Separate unrelated features, bug fixes, design changes, dependency changes and mechanical text cleanup into independently reviewable commits or PRs.

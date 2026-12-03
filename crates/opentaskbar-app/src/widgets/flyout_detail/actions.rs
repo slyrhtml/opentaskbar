@@ -6,6 +6,7 @@
     clippy::redundant_closure_for_method_calls
 )]
 use crate::widgets::*;
+use std::time::Instant;
 
 /// Flyout click ID of the first "Quick Theme" pill; pills run `BASE..BASE + 6`, one per
 /// `crate::design::shell_style::featured_shell_presets()` entry (3 compact 2-wide rows).
@@ -1128,6 +1129,7 @@ impl WidgetRuntime {
                         LiveOutcome::Close
                     }
                     LiveEvent::Click(5) => {
+                        self.cancel_media_drag();
                         media_ext::cycle_media_session();
                         telemetry::schedule_fast_media_refresh(&self.media_session);
                         telemetry::refresh_media_session(&self.media_session, true);
@@ -1143,6 +1145,7 @@ impl WidgetRuntime {
                     LiveEvent::Click(id @ 200..=209) => {
                         let idx = (id - 200) as usize;
                         if let Some(source_id) = rendered_smtc_ids.borrow().get(idx).cloned() {
+                            self.cancel_media_drag();
                             media_ext::select_media_source_id(Some(source_id));
                             telemetry::refresh_media_session(&self.media_session, true);
                             telemetry::schedule_fast_media_refresh(&self.media_session);
@@ -1171,16 +1174,16 @@ impl WidgetRuntime {
                             && dur_f64 > 0.0
                         {
                             let target_secs = ms / 1000;
-                            if telemetry::media_seek(target_secs) {
-                                let now = self.now_secs();
-                                confirm_seek(&mut self.media_timeline, target_secs as f64, now);
-                            }
+                            let now = self.now_secs();
+                            confirm_seek(&mut self.media_timeline, target_secs as f64, now);
+                            self.seek_media_coalesced(target_secs as f64);
                             telemetry::schedule_fast_media_refresh(&self.media_session);
                         }
                         LiveOutcome::Update(build(self, settings))
                     }
-                    // C2 LiveEvent::Seek — C4 `telemetry::media_seek_secs(secs)`.
-                    LiveEvent::Seek { id: 50, ratio } => {
+                    // C2 LiveEvent::SeekStart/Seek/SeekEnd — the drag owns the displayed position; provider
+                    // samples cannot move it, and seeks are coalesced onto a worker thread.
+                    LiveEvent::SeekStart { id: 50, ratio } => {
                         let (can_seek, dur) =
                             self.media_session.lock().ok().map_or((false, 0.0), |g| {
                                 (
@@ -1188,13 +1191,48 @@ impl WidgetRuntime {
                                     g.effective_duration_secs_f64(),
                                 )
                             });
+                        self.cancel_media_drag();
                         if can_seek && dur > 0.0 {
-                            let target = media_ext::seek_position_secs(ratio, dur);
-                            if telemetry::media_seek_secs(target) {
-                                // Anchor locally at once; a stale SMTC echo of the old position
-                                // must not rewind the slider until the provider catches up.
+                            let identity = self
+                                .media_session
+                                .lock()
+                                .map(|g| g.session_identity())
+                                .unwrap_or_default();
+                            self.media_drag = Some(MediaDrag::new(ratio, dur, &identity));
+                            let drag_secs = self.media_drag.map_or(0.0, |drag| drag.position_secs);
+                            let now = self.now_secs();
+                            self.media_timeline.begin_drag_hold(drag_secs, now);
+                        }
+                        LiveOutcome::Update(build(self, settings))
+                    }
+                    LiveEvent::Seek { id: 50, ratio } => {
+                        if self.media_drag.is_some() && ratio.is_finite() {
+                            self.update_media_drag(ratio);
+                        } else {
+                            let (can_seek, dur) =
+                                self.media_session.lock().ok().map_or((false, 0.0), |g| {
+                                    (
+                                        g.can_seek && g.timeline_status.is_ready(),
+                                        g.effective_duration_secs_f64(),
+                                    )
+                                });
+                            if can_seek && dur > 0.0 {
+                                let target = media_ext::seek_position_secs(ratio, dur);
                                 let now = self.now_secs();
                                 confirm_seek(&mut self.media_timeline, target, now);
+                                self.seek_media_coalesced(target);
+                                telemetry::schedule_fast_media_refresh(&self.media_session);
+                            }
+                        }
+                        LiveOutcome::Update(build(self, settings))
+                    }
+                    LiveEvent::SeekEnd { id: 50, ratio } => {
+                        if self.media_drag.is_some() {
+                            if let Some(ratio) = ratio.filter(|r| r.is_finite()) {
+                                self.update_media_drag(ratio);
+                            }
+                            if let Some(target) = self.release_media_drag() {
+                                self.seek_media_coalesced(target);
                             }
                             telemetry::schedule_fast_media_refresh(&self.media_session);
                         }
@@ -1223,6 +1261,8 @@ impl WidgetRuntime {
                             let rate = guard.effective_playback_rate();
                             self.media_timeline.update(sample, rate, now, now);
                         }
+                        // Clear a drag whose track/session went away (no seek is sent).
+                        self.clear_stale_media_drag();
                         LiveOutcome::Update(build(self, settings))
                     }
                     _ => LiveOutcome::Close,

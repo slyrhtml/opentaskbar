@@ -79,6 +79,10 @@ pub struct IslandMediaDetail {
     pub position_text: String,
     pub duration_text: String,
     pub progress: Option<f32>,
+    /// Whether the provider supports seeking (hover shows the thumb instead of a read-only bar).
+    pub can_seek: bool,
+    /// Pointer is over the timeline bar (thumb grows; 1 s tick repaints so no new timer).
+    pub hovered: bool,
     pub cover_pixels: Option<std::sync::Arc<(u32, u32, Vec<u8>)>>,
     pub cover_path: Option<String>,
     pub artwork_revision: u64,

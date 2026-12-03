@@ -366,6 +366,15 @@ impl DockSettings {
         self.set_extra_bool("DynamicIslandFollowMouse", enabled);
     }
 
+    /// Persisted Dynamic Island pin toggle so pinned state survives app restarts.
+    pub fn dynamic_island_pinned(&self) -> bool {
+        self.extra_bool("DynamicIslandPinned", false)
+    }
+
+    pub fn set_dynamic_island_pinned(&mut self, pinned: bool) {
+        self.set_extra_bool("DynamicIslandPinned", pinned);
+    }
+
     /// Per-display Dynamic Island enable/disable override (`Some(true)` = explicitly
     /// enabled on this display, `Some(false)` = explicitly disabled, `None` = automatic).
     /// Stored in `extra` so existing settings contracts stay backward compatible.

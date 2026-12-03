@@ -80,10 +80,30 @@ fn run_checked(program: &Path, args: &[String], what: &str) -> Result<(), String
     Err(format!("{what} failed ({}): {details}", output.status))
 }
 
+fn push_msiexec_property(command: &mut Command, name: &str, value: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.raw_arg(format!("{name}=\"{}\"", value.display()));
+    }
+    #[cfg(not(windows))]
+    {
+        command.arg(format!("{name}={}", value.display()));
+    }
+}
+
+fn push_msiexec_transform(command: &mut Command, transform: &str) {
+    if transform.starts_with(':') {
+        command.arg(format!("TRANSFORMS={transform}"));
+    } else {
+        push_msiexec_property(command, "TRANSFORMS", Path::new(transform));
+    }
+}
+
 fn run_smoke_install(
     msi: &Path,
     install_dir: &Path,
-    transform: Option<&Path>,
+    transform: Option<&str>,
 ) -> Result<(), String> {
     if install_dir.exists() {
         fs::remove_dir_all(install_dir)
@@ -91,20 +111,32 @@ fn run_smoke_install(
     }
     fs::create_dir_all(install_dir)
         .map_err(|error| format!("Cannot create {}: {error}", install_dir.display()))?;
-    // Windows Installer rejects a directory property containing ".." segments.
+    // Windows Installer rejects ".." segments, `\\?\` prefixes, and escaped
+    // quotes (`\"...\"`) that `Command::arg` produces when callers embed quotes.
+    let msi_canonical = dunce::canonicalize(msi)
+        .map_err(|error| format!("Cannot resolve {}: {error}", msi.display()))?;
     let canonical = dunce::canonicalize(install_dir)
         .map_err(|error| format!("Cannot resolve {}: {error}", install_dir.display()))?;
-    let transform_arg = transform.map(|path| format!("TRANSFORMS=\"{}\"", path.display()));
-    let msi_text = msi.to_string_lossy();
-    let folder_arg = format!("INSTALLFOLDER=\"{}\"", canonical.display());
+    let transform_arg = transform
+        .map(|value| {
+            if value.starts_with(':') {
+                Ok(value.to_owned())
+            } else {
+                dunce::canonicalize(Path::new(value))
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .map_err(|error| format!("Cannot resolve {value}: {error}"))
+            }
+        })
+        .transpose()?;
 
-    let mut install_args = vec!["/i".to_owned(), format!("\"{msi_text}\"")];
-    if let Some(arg) = &transform_arg {
-        install_args.push(arg.clone());
+    let mut install_cmd = Command::new("msiexec.exe");
+    install_cmd.arg("/i").arg(&msi_canonical);
+    if let Some(value) = &transform_arg {
+        push_msiexec_transform(&mut install_cmd, value);
     }
-    install_args.extend(["/qn".to_owned(), "/norestart".to_owned(), folder_arg]);
-    let install = Command::new("msiexec.exe")
-        .args(&install_args)
+    install_cmd.args(["/qn", "/norestart"]);
+    push_msiexec_property(&mut install_cmd, "INSTALLFOLDER", &canonical);
+    let install = install_cmd
         .status()
         .map_err(|error| format!("Cannot run msiexec install: {error}"))?;
     if !install.success() {
@@ -117,13 +149,13 @@ fn run_smoke_install(
         ));
     }
 
-    let mut uninstall_args = vec!["/x".to_owned(), format!("\"{msi_text}\"")];
-    if let Some(arg) = &transform_arg {
-        uninstall_args.push(arg.clone());
+    let mut uninstall_cmd = Command::new("msiexec.exe");
+    uninstall_cmd.arg("/x").arg(&msi_canonical);
+    if let Some(value) = &transform_arg {
+        push_msiexec_transform(&mut uninstall_cmd, value);
     }
-    uninstall_args.extend(["/qn".to_owned(), "/norestart".to_owned()]);
-    let uninstall = Command::new("msiexec.exe")
-        .args(&uninstall_args)
+    uninstall_cmd.args(["/qn", "/norestart"]);
+    let uninstall = uninstall_cmd
         .status()
         .map_err(|error| format!("Cannot run msiexec uninstall: {error}"))?;
     if !uninstall.success() {
@@ -230,24 +262,59 @@ pub fn run(
         )]);
     }
 
-    if smoke_install {
-        let transform_path = transform.map(|value| repo_path(&value));
-        if let Some(path) = &transform_path
-            && !path.is_file()
-        {
+    #[cfg(windows)]
+    {
+        let (template, storages) =
+            crate::release::installer::msi_db::inspect_embedded_transforms(&msi)
+                .map_err(|error| vec![error])?;
+        let (_, langs) = template
+            .split_once(';')
+            .ok_or_else(|| vec![format!("Malformed MSI PID_TEMPLATE: {template:?}")])?;
+        let lang_list: Vec<&str> = langs
+            .split(',')
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .collect();
+        if lang_list.len() != 14 {
             return Err(vec![format!(
-                "Language transform is missing: {}",
-                path.display()
+                "MSI {} PID_TEMPLATE lists {} languages ({template}); expected 14.",
+                msi.display(),
+                lang_list.len()
             )]);
         }
+        for lcid in &lang_list[1..] {
+            if !storages.iter().any(|name| name == lcid) {
+                return Err(vec![format!(
+                    "MSI {} is missing embedded language transform storage :{lcid}.",
+                    msi.display()
+                )]);
+            }
+        }
+    }
+
+    if smoke_install {
+        let resolved_transform = match transform {
+            Some(value) if value.starts_with(':') => Some(value),
+            Some(value) => {
+                let path = repo_path(&value);
+                if !path.is_file() {
+                    return Err(vec![format!(
+                        "Language transform is missing: {}",
+                        path.display()
+                    )]);
+                }
+                Some(path.to_string_lossy().into_owned())
+            }
+            None => None,
+        };
         let install_dir = root.join(format!("artifacts/tmp/msi-smoke-{architecture}"));
-        if let Err(error) = run_smoke_install(&msi, &install_dir, transform_path.as_deref()) {
+        if let Err(error) = run_smoke_install(&msi, &install_dir, resolved_transform.as_deref()) {
             return Err(vec![error]);
         }
     }
 
     let mut message = format!(
-        "MSI check passed for {}: ICE validation, Destination Folder dialog, per-user scope and {} payload present.",
+        "MSI check passed for {}: ICE validation, 13 embedded language transforms, Destination Folder dialog, per-user scope and {} payload present.",
         msi.file_name().unwrap_or_default().to_string_lossy(),
         architecture
     );

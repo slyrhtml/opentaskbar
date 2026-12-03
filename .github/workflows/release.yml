@@ -106,7 +106,7 @@ jobs:
         run: |
           for arch in x64 x86; do
             cargo xtask gate portable --output-dir artifacts/release --executable-name "OpenTaskbar-$arch.exe" --architecture "$arch"
-            cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$RELEASE_TAG-win-$arch.msi" --architecture "$arch" --smoke-install --transform "artifacts/msi-rust/OpenTaskbar-$RELEASE_TAG-win-$arch-tr-TR.mst"
+            cargo xtask gate msi --msi-path "artifacts/msi-rust/OpenTaskbar-$RELEASE_TAG-win-$arch.msi" --architecture "$arch" --smoke-install --transform ":1055"
           done
           cargo xtask release verify --complete --tag "$RELEASE_TAG" --commit "$GITHUB_SHA"
 
@@ -119,7 +119,6 @@ jobs:
             artifacts/release/OpenTaskbar-v*-win-*.exe
             artifacts/release/OpenTaskbar-v*-win-*.zip
             artifacts/release/OpenTaskbar-v*-win-*.msi
-            artifacts/release/OpenTaskbar-v*-win-*.mst
             artifacts/release/OpenTaskbar-v*-winget-*.yaml
             artifacts/release/OpenTaskbar-v*-scoop.json
             artifacts/release/checksums.txt
@@ -213,7 +212,6 @@ jobs:
             artifacts/release/OpenTaskbar-v*-win-*.exe
             artifacts/release/OpenTaskbar-v*-win-*.zip
             artifacts/release/OpenTaskbar-v*-win-*.msi
-            artifacts/release/OpenTaskbar-v*-win-*.mst
             artifacts/release/OpenTaskbar-v*-winget-*.yaml
             artifacts/release/OpenTaskbar-v*-scoop.json
             artifacts/release/*.msix

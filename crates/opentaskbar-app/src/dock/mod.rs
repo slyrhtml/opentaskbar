@@ -51,7 +51,7 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmFlush, DwmGetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    MONITOR_DEFAULTTONEAREST, MonitorFromWindow, ScreenToClient,
+    MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow, ScreenToClient,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Power::{
@@ -63,8 +63,8 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
-    TrackMouseEvent, UnregisterHotKey, VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_RETURN,
-    VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
+    TrackMouseEvent, UnregisterHotKey, VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_LWIN,
+    VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB,
 };
 use windows_sys::Win32::UI::Shell::DragAcceptFiles;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -100,9 +100,10 @@ use self::layout::{
     SPRING_SLIDE, SPRING_TRAILING_HOVER, anchor_from_window_rect, bounce_direction,
     capture_expansion_budget, centered_shell_rect, compute_preview_clearance, compute_safe_lift,
     compute_slot_extras, content_alignment_offset, content_strip_width, cubic_ease_out,
-    drop_targets_recycle_bin, effective_animations_enabled, effective_edge,
-    escape_closes_transient, fisheye_enabled, fisheye_target_scale, group_reorder,
-    has_scroll_overflow, hide_offset, is_full_screen_on_monitor, is_injected_key_event,
+    drop_targets_recycle_bin, effective_animations_enabled, effective_edge, escape_cancels_drag,
+    escape_closes_transient, first_escape_keydown, fisheye_enabled, fisheye_target_scale,
+    group_reorder, has_scroll_overflow, hide_offset, is_full_screen_on_monitor,
+    is_injected_key_event, keyboard_escape_owns_foreground, keyboard_escape_should_route,
     keyboard_next_index, launch_bounce_dips, magnification_expands_dock, restore_hop_dips,
     revealed_guard_should_hide, section_width, shell_gap, show_search_button,
     show_task_view_button, slot_gap, start_menu_hide_fallback, step_scalar_spring,
@@ -135,6 +136,7 @@ use opentaskbar_core::wide;
 mod autohide;
 mod effects;
 mod flyouts;
+mod genie;
 mod messages;
 mod metrics;
 mod monitors;
@@ -199,8 +201,11 @@ const TIMER_DRAG_MERGE: usize = 13;
 /// Runs the slow shell work once a live resize has stopped changing the size.
 const TIMER_SIZE_SETTLE: usize = 14;
 const SIZE_SETTLE_MS: u32 = 250;
+/// One-shot follow-up scan after `HSHELL_WINDOWCREATED`: creation arrives
+/// before the new window is visible/titled, so the immediate snapshot misses it.
+const TIMER_WINDOW_CREATION: usize = 15;
 /// 15 Hz sound wave of the collapsed media chip, armed only while it is playing.
-const TIMER_MEDIA_WAVE: usize = 15;
+const TIMER_MEDIA_WAVE: usize = 16;
 const MEDIA_WAVE_INTERVAL_MS: u32 = 66;
 
 /// `GUID_SESSION_DISPLAY_STATUS` (`{2B84C20E-AD23-4DDF-93DB-05FFBD7EFCA5}`).
@@ -234,6 +239,9 @@ const WM_APP_NOTIFICATION_BADGE: u32 = WM_APP + 7;
 const WM_APP_SHELL_FLYOUT: u32 = WM_APP + 8;
 /// Window enumeration reply ready; drain it without waiting for TIMER_POLL.
 const WM_APP_WINDOW_SNAPSHOT: u32 = WM_APP + 9;
+/// Start-menu state change posted from the WinEvent hook (WS-D): wakes hidden
+/// docks instantly on Start open/close and re-asserts the topmost Z-order.
+const WM_APP_START_MENU_STATE: u32 = WM_APP + 10;
 const WM_HOTKEY: u32 = 0x0312;
 const WM_CLOSE: u32 = 0x0010;
 const HOTKEY_LAUNCHER_ID: i32 = 0x4F01;
@@ -247,6 +255,11 @@ const ALL_HOTKEY_IDS: [i32; 3] = [HOTKEY_LAUNCHER_ID, HOTKEY_DOCK_ID, HOTKEY_ISL
 const WM_APP_FOLDER_SNAPSHOT: u32 = WM_APP + 0x22;
 /// Recycle bin worker completed; redraw the cached icon immediately.
 const WM_APP_RECYCLE_BIN_REFRESH: u32 = WM_APP + 0x25;
+/// Posted by [`escape_cancel_hook`] on a real Escape key-down. The dock rarely
+/// owns `WM_KEYDOWN` during a slot drag (`WM_MOUSEACTIVATE` returns
+/// `MA_NOACTIVATE`), so this is the only reliable Escape delivery mid-drag.
+/// `0x26` is the next free private slot (`0x20..=0x25` are taken).
+const WM_APP_DOCK_ESCAPE: u32 = WM_APP + 0x26;
 /// Folder snapshot cache TTL for stack hover tooltips and instant stack flyout opens.
 const FOLDER_SNAPSHOT_TTL: Duration = Duration::from_secs(15);
 /// Maximum retries after an initial icon extraction miss (`1.5s -> 5s -> 15s -> 45s`).
@@ -288,6 +301,14 @@ thread_local! {
     /// Active `WH_KEYBOARD_LL` hook handle on the dock UI thread (null when Win-key reveal is off).
     pub(super) static KEYBOARD_HOOK: std::cell::Cell<HHOOK> =
         const { std::cell::Cell::new(std::ptr::null_mut()) };
+
+    /// Physical left button must still be down when an Escape cancels a drag;
+    /// the flag then survives until that release is answered and swallowed.
+    static ESCAPE_DRAG_CANCELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// One-shot latch swallowing exactly one follow-up click after an
+    /// Escape-cancelled drag, including a release whose `WM_LBUTTONDOWN` was
+    /// swallowed. Cleared by the next real press or window teardown.
+    static ESCAPE_CLICK_LATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Prevents re-entrant `&mut DockState` aliasing when modal flyouts/menus or
     /// synchronous Win32 callbacks (`SetWindowPos`) dispatch messages back to the
     /// *same* dock window. HWND-keyed so a second dock on this UI thread is not
@@ -388,6 +409,122 @@ static LAST_WORKING_SET_TRIM: Mutex<Option<Instant>> = Mutex::new(None);
 /// due when no earlier trim happened within [`WORKING_SET_TRIM_INTERVAL`].
 pub(crate) fn working_set_trim_due(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|previous| now.duration_since(previous) >= WORKING_SET_TRIM_INTERVAL)
+}
+
+/// Escape routing/cancel policy, kept testable next to the dock state.
+#[cfg(test)]
+mod escape_policy_tests {
+    use crate::dock::layout::{
+        cancel_state_after_drag, click_after_drag_cancel, escape_cancels_drag,
+        first_escape_keydown, keyboard_escape_owns_foreground, keyboard_escape_should_route,
+    };
+
+    const VK_ESCAPE_CODE: u32 = 0x1B;
+
+    #[test]
+    fn escape_only_cancels_while_a_gesture_is_active() {
+        assert!(escape_cancels_drag(true));
+        assert!(!escape_cancels_drag(false));
+    }
+
+    #[test]
+    fn click_suppression_latch_swallows_exactly_the_next_release() {
+        assert!(!click_after_drag_cancel(true));
+        assert!(click_after_drag_cancel(false));
+    }
+
+    #[test]
+    fn cancel_restores_the_pre_drag_order_without_committing_the_preview() {
+        let begin = vec![
+            "app:b".to_owned(),
+            "app:a".to_owned(),
+            "widget:Clock".to_owned(),
+        ];
+        assert_eq!(cancel_state_after_drag(&begin), begin);
+        // A preview-only order is never returned by the cancel helper.
+        assert_ne!(
+            cancel_state_after_drag(&begin),
+            vec![
+                "app:a".to_owned(),
+                "app:b".to_owned(),
+                "widget:Clock".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn hook_routes_only_real_escape_keystrokes() {
+        assert!(keyboard_escape_should_route(
+            true,
+            false,
+            VK_ESCAPE_CODE,
+            VK_ESCAPE_CODE,
+            false,
+            false
+        ));
+        assert!(!keyboard_escape_should_route(
+            false,
+            false,
+            VK_ESCAPE_CODE,
+            VK_ESCAPE_CODE,
+            false,
+            false
+        ));
+        assert!(!keyboard_escape_should_route(
+            true,
+            true,
+            VK_ESCAPE_CODE,
+            VK_ESCAPE_CODE,
+            false,
+            false
+        ));
+        assert!(!keyboard_escape_should_route(
+            true,
+            false,
+            0x0D,
+            VK_ESCAPE_CODE,
+            false,
+            false
+        ));
+        assert!(!keyboard_escape_should_route(
+            true,
+            false,
+            VK_ESCAPE_CODE,
+            VK_ESCAPE_CODE,
+            true,
+            false
+        ));
+        assert!(!keyboard_escape_should_route(
+            true,
+            false,
+            VK_ESCAPE_CODE,
+            VK_ESCAPE_CODE,
+            false,
+            true
+        ));
+        // Bounded burst scan: the first Escape in a multi-key burst wins.
+        let burst = [VK_ESCAPE_CODE as u16; 6];
+        assert_eq!(
+            first_escape_keydown(&burst, VK_ESCAPE_CODE as u16, 16),
+            Some(0)
+        );
+        assert_eq!(first_escape_keydown(&burst, VK_ESCAPE_CODE as u16, 0), None);
+        assert_eq!(
+            first_escape_keydown(&[0x41, 0x42, 0x1B, 0x1B], 0x1B, 16),
+            Some(2)
+        );
+        assert_eq!(first_escape_keydown(&[0x41, 0x42], 0x1B, 16), None);
+    }
+
+    #[test]
+    fn hook_never_duplicates_escape_for_same_thread_windows() {
+        // Dock/island/settings windows pump on the hook thread itself.
+        assert!(keyboard_escape_owns_foreground(7, 7, 42, 42));
+        // A different thread (including another process) is not ours here.
+        assert!(!keyboard_escape_owns_foreground(7, 8, 42, 42));
+        assert!(!keyboard_escape_owns_foreground(7, 7, 43, 42));
+        assert!(!keyboard_escape_owns_foreground(0, 7, 0, 42));
+    }
 }
 
 /// Throttled working-set trim for popup teardown and settled settings rebuilds.

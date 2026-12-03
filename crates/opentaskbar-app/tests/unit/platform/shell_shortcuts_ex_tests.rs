@@ -14,14 +14,26 @@ fn system_tool_command_splits_filename_and_arguments() {
     assert_eq!(args, "netconnections");
 }
 
+static HELD_MODIFIERS_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[test]
 fn modifier_bookkeeping_ignores_regular_keys() {
+    let _guard = HELD_MODIFIERS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    HELD_MODIFIERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
     note_modifier_pressed(VK_A_U16);
     assert!(HELD_MODIFIERS.lock().is_ok_and(|keys| keys.is_empty()));
 }
 
 #[test]
 fn generic_modifiers_are_canonicalized_to_physical_keys() {
+    let _guard = HELD_MODIFIERS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     assert_eq!(physical_modifier(VK_SHIFT), Some(VK_LSHIFT));
     assert_eq!(physical_modifier(VK_CONTROL), Some(VK_LCONTROL));
     assert_eq!(physical_modifier(VK_MENU), Some(VK_LMENU));
@@ -29,7 +41,10 @@ fn generic_modifiers_are_canonicalized_to_physical_keys() {
     assert_eq!(physical_modifier(VK_A_U16), None);
     assert_eq!(PHYSICAL_MODIFIERS.len(), 8);
 
-    HELD_MODIFIERS.lock().unwrap().clear();
+    HELD_MODIFIERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
     note_modifier_pressed(VK_SHIFT);
     assert!(
         HELD_MODIFIERS

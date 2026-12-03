@@ -233,7 +233,7 @@ impl ShowDesktopCorner {
         height_dips: f32,
         is_dark: bool,
         visible: bool,
-    ) {
+    ) -> bool {
         let (x, y, w, h) = Self::strip_rect(edge, monitor.clone(), height_dips);
         unsafe {
             if !self.state.is_null() {
@@ -246,15 +246,17 @@ impl ShowDesktopCorner {
             }
             SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         }
-        self.set_visible(visible);
+        self.set_visible(visible)
     }
 
     /// The alpha=1 corner is still clickable even when its pixels are invisible.
-    pub(crate) fn set_visible(&self, visible: bool) {
+    /// Returns `true` when the native window visibility matches `visible` after
+    /// the call.
+    pub(crate) fn set_visible(&self, visible: bool) -> bool {
         // SAFETY: this corner owns the live HWND and its state on the UI thread.
         unsafe {
             if (IsWindowVisible(self.hwnd) != 0) == visible {
-                return;
+                return true;
             }
             if !visible && !self.state.is_null() {
                 (*self.state).hovered = false;
@@ -262,6 +264,7 @@ impl ShowDesktopCorner {
                 (*self.state).render();
             }
             ShowWindow(self.hwnd, if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+            (IsWindowVisible(self.hwnd) != 0) == visible
         }
     }
 
@@ -339,5 +342,45 @@ unsafe extern "system" fn corner_wnd_proc(
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindow;
+
+    #[test]
+    fn show_desktop_corner_toggles_real_hwnd_visibility_and_destroys_on_drop() {
+        let mon = MonitorInfo {
+            handle: 1,
+            device_name: "DISPLAY1".to_owned(),
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+            dpi_scale: 1.0,
+            is_primary: true,
+        };
+        let Some(corner) =
+            ShowDesktopCorner::new_for_edge(DockEdge::Bottom, mon.clone(), 48.0, true, true)
+        else {
+            return;
+        };
+        let hwnd = corner.hwnd;
+        // SAFETY: `hwnd` is owned by `corner` and alive on this test thread.
+        unsafe {
+            assert_ne!(IsWindow(hwnd), 0);
+            assert_ne!(IsWindowVisible(hwnd), 0);
+            assert!(corner.set_visible(false));
+            assert_eq!(IsWindowVisible(hwnd), 0);
+            assert!(corner.update_for_edge(DockEdge::Bottom, mon.clone(), 48.0, false, false));
+            assert_eq!(IsWindowVisible(hwnd), 0);
+            assert!(corner.set_visible(true));
+            assert_ne!(IsWindowVisible(hwnd), 0);
+        }
+        drop(corner);
+        // SAFETY: verifies Drop destroyed the Win32 HWND cleanly.
+        assert_eq!(unsafe { IsWindow(hwnd) }, 0);
     }
 }

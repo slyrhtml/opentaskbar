@@ -29,8 +29,8 @@ use super::discovery::{
     window_rect, work_area,
 };
 use super::geometry::{
-    canvas_local_x, compute_flyout_target, compute_target, is_full_screen_canvas,
-    visible_start_panel_target,
+    canvas_local_x, compute_flyout_target, compute_target, edge_implied_by_anchor,
+    is_full_screen_canvas, visible_start_panel_target,
 };
 use super::model::{
     ANCHOR_ATTEMPT, ANCHOR_VALID, ANCHORED, ANCHORED_HWND, ATTEMPT_DELAY_MS, ATTEMPTS, Anchor,
@@ -149,7 +149,9 @@ fn run_reposition_queue(kind: FlyoutKind) {
             token,
             writer_token,
         } = request;
-        let edge = load_from(&settings_path()).edge;
+        let configured_edge = load_from(&settings_path()).edge;
+        let work = work_area(anchor);
+        let edge = consistent_edge(configured_edge, anchor, work, dpi_for(hwnd_hint));
         log::info(format!(
             "{}Anchor repositioning [{},{}-{},{}], edge {edge:?}, hint {hwnd_hint:#x}.",
             kind.label(),
@@ -158,8 +160,29 @@ fn run_reposition_queue(kind: FlyoutKind) {
             anchor.right,
             anchor.bottom
         ));
-        flyout_worker(kind, anchor, hwnd_hint, edge, token, writer_token);
+        flyout_worker(kind, anchor, hwnd_hint, edge, work, token, writer_token);
     }
+}
+
+/// Guards against a stale settings read: the anchor comes from the live app,
+/// so when it clearly belongs to a different edge than the settings file claims
+/// (dock moved after the file was read), trust the anchor geometry. Consistent
+/// inputs are returned unchanged.
+pub(crate) fn consistent_edge(
+    configured: DockEdge,
+    anchor: Anchor,
+    work: Anchor,
+    dpi: u32,
+) -> DockEdge {
+    let implied = edge_implied_by_anchor(anchor, work, dpi);
+    if implied == configured {
+        return configured;
+    }
+    log::debug(format!(
+        "Flyout edge {configured:?} disagrees with the anchor geometry; \
+         placing from the implied {implied:?} edge."
+    ));
+    implied
 }
 
 /// Back-compatible Start entry point. Kept for the app's UNCLOAKED callback.
@@ -212,10 +235,10 @@ fn flyout_worker(
     anchor: Anchor,
     hwnd_hint: usize,
     edge: DockEdge,
+    work: Anchor,
     token: u64,
     writer_token: u64,
 ) {
-    let work = work_area(anchor);
     match kind {
         FlyoutKind::Start => start_worker(anchor, hwnd_hint, edge, token, writer_token, work),
         FlyoutKind::Search => search_worker(anchor, edge, token, writer_token, work),
@@ -486,6 +509,11 @@ fn positions_near(a: Position, b: Position) -> bool {
     a.0.abs_diff(b.0) <= START_POSITION_TOLERANCE && a.1.abs_diff(b.1) <= START_POSITION_TOLERANCE
 }
 
+/// Bounded placement attempts per open Start session. One retry after a failed
+/// first attempt absorbs a single unstable UIA sample; a third attempt would be
+/// a loop, so exhaustion there is final.
+const START_PLACEMENT_ATTEMPTS: u8 = 2;
+
 #[derive(Debug, PartialEq, Eq)]
 enum Correction {
     Wait,
@@ -494,10 +522,48 @@ enum Correction {
     Exhausted,
 }
 
+/// What the placement policy does when an attempt stops moving.
+#[derive(Debug, PartialEq, Eq)]
+enum PlacementStep {
+    /// The host never moved: report the failure without a rollback.
+    Fail,
+    /// Roll back to the original rect, then retry the full bounded pass.
+    RollbackAndRetry,
+    /// Roll back to the original rect and give up for this open session.
+    RollbackAndStop,
+}
+
 #[derive(Default)]
 struct CorrectionBudget {
     previous: Option<(Position, Position)>,
     moves: u8,
+    /// 0-based index of the current bounded placement attempt.
+    attempt: u8,
+}
+
+impl CorrectionBudget {
+    /// Rearms for a fresh attempt and returns `false` when the allowance is spent.
+    fn begin_attempt(&mut self) -> bool {
+        if self.attempt + 1 >= START_PLACEMENT_ATTEMPTS {
+            return false;
+        }
+        self.attempt += 1;
+        self.previous = None;
+        self.moves = 0;
+        true
+    }
+
+    /// Policy after a non-aligned outcome. Independent of the host state so it
+    /// stays unit testable: exactly one retry is allowed after a failed pass.
+    fn next_action(&self, moved: bool) -> PlacementStep {
+        if !moved {
+            PlacementStep::Fail
+        } else if self.attempt + 1 < START_PLACEMENT_ATTEMPTS {
+            PlacementStep::RollbackAndRetry
+        } else {
+            PlacementStep::RollbackAndStop
+        }
+    }
 }
 
 impl CorrectionBudget {
@@ -619,6 +685,13 @@ fn try_fast_reposition_cached_canvas(
     if dpi != entry.dpi {
         return None;
     }
+    // The cached panel origin is relative to a monitor-sized Start canvas. A
+    // discrete (non-canvas) Start window must never be moved by it.
+    let rect = window_rect(entry.hwnd)?;
+    let host_is_canvas = is_full_screen_canvas(rect.right.saturating_sub(rect.left), work.width());
+    if !fast_canvas_eligible(host_is_canvas) {
+        return None;
+    }
     let placement = StartPlacement {
         anchor,
         edge,
@@ -636,6 +709,12 @@ fn try_fast_reposition_cached_canvas(
         return Some((entry.hwnd, entry.pid, entry.panel));
     }
     None
+}
+
+/// The cached-canvas fast path may only move a full-screen Start canvas; a
+/// discrete Start window is positioned by the regular measurement pass.
+pub(crate) fn fast_canvas_eligible(host_is_canvas: bool) -> bool {
+    host_is_canvas
 }
 
 #[must_use]
@@ -846,7 +925,7 @@ fn monitor_while_open(
         // SAFETY: COM is initialized on this monitor thread.
         unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.ok()
     });
-    let deadline = Instant::now() + START_PLACEMENT_TIMEOUT;
+    let mut deadline = Instant::now() + START_PLACEMENT_TIMEOUT;
     let mut budget = CorrectionBudget::default();
     let mut locked_panel: Option<LockedCanvasPanel> = initial_panel;
     let mut uia_misses = 0u8;
@@ -978,7 +1057,16 @@ fn monitor_while_open(
                     Correction::Aligned | Correction::Exhausted => {
                         let aligned = correction == Correction::Aligned;
                         let detail = if aligned { "aligned" } else { last_detail };
-                        if !aligned && budget.moves > 0 {
+                        let step = if aligned {
+                            PlacementStep::Fail
+                        } else {
+                            budget.next_action(budget.moves > 0)
+                        };
+                        let rolls_back = matches!(
+                            step,
+                            PlacementStep::RollbackAndRetry | PlacementStep::RollbackAndStop
+                        );
+                        if rolls_back {
                             let rolled_back = {
                                 let _queue = reposition_queue(FlyoutKind::Start);
                                 if cancelled(FlyoutKind::Start, token, writer_token)
@@ -992,18 +1080,31 @@ fn monitor_while_open(
                                 log::info("StartAnchor rollback SetWindowPos failed.");
                             }
                         }
-                        if !finish_start_placement(
-                            hwnd,
-                            token,
-                            writer_token,
-                            aligned,
-                            budget.moves,
-                            detail,
-                        ) {
-                            return;
+                        // One retry after a rolled-back failure: a single unstable UIA
+                        // sample must not leave Start centered for the whole session.
+                        // A second exhaustion is final (no loop) and reports the failed
+                        // pass, whose rollback already landed.
+                        if step == PlacementStep::RollbackAndRetry && budget.begin_attempt() {
+                            log::info("StartAnchor retrying the bounded placement once.");
+                            last_detail = "retry";
+                            automation = None;
+                            locked_panel = None;
+                            uia_misses = 0;
+                            deadline = Instant::now() + START_PLACEMENT_TIMEOUT;
+                        } else {
+                            if !finish_start_placement(
+                                hwnd,
+                                token,
+                                writer_token,
+                                aligned,
+                                budget.moves,
+                                detail,
+                            ) {
+                                return;
+                            }
+                            positioning = false;
+                            automation = None;
                         }
-                        positioning = false;
-                        automation = None;
                     }
                 }
             }
@@ -1227,6 +1328,42 @@ mod correction_tests {
         }
         assert_eq!(budget.observe((0, 0), (500, 0)), Correction::Wait);
         assert_eq!(budget.observe((0, 0), (500, 0)), Correction::Exhausted);
+    }
+
+    #[test]
+    fn exhausted_placement_allows_exactly_one_retry_then_gives_up() {
+        let mut budget = CorrectionBudget::default();
+        // First pass exhausts its own bounded moves.
+        for i in 0..START_CORRECTION_LIMIT {
+            let target = (i32::from(i) * 100 + 100, 0);
+            assert_eq!(budget.observe((0, 0), target), Correction::Wait);
+            assert_eq!(budget.observe((0, 0), target), Correction::Move(target));
+        }
+        assert_eq!(budget.observe((0, 0), (500, 0)), Correction::Wait);
+        assert_eq!(budget.observe((0, 0), (500, 0)), Correction::Exhausted);
+        // Rolled back after moving: one retry is allowed.
+        assert_eq!(budget.next_action(true), PlacementStep::RollbackAndRetry);
+        assert!(budget.begin_attempt());
+        assert_eq!(budget.attempt, 1);
+        assert_eq!(budget.moves, 0);
+        // The retry gets the full (unchanged) per-attempt correction limit.
+        for i in 0..START_CORRECTION_LIMIT {
+            let target = (i32::from(i) * 100 + 100, 0);
+            assert_eq!(budget.observe((0, 0), target), Correction::Wait);
+            assert_eq!(budget.observe((0, 0), target), Correction::Move(target));
+        }
+        // Second exhaustion is final: no third attempt, still a rollback.
+        assert_eq!(budget.next_action(true), PlacementStep::RollbackAndStop);
+        assert!(!budget.begin_attempt());
+        assert_eq!(budget.attempt, 1);
+        assert!(!budget.begin_attempt());
+    }
+
+    #[test]
+    fn failed_first_pass_reports_without_retry_or_rollback() {
+        // No move landed, so there is nothing to roll back and nothing to retry.
+        let budget = CorrectionBudget::default();
+        assert_eq!(budget.next_action(false), PlacementStep::Fail);
     }
 
     #[test]

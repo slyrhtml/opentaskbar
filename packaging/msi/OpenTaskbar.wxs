@@ -15,7 +15,8 @@
     Readme    - full path to README.md
     License   - full path to LICENSE
     LicenseRtf - full path to the RTF rendering of LICENSE (WixUILicenseRtf)
-    DowngradeText / LaunchText - the two product-specific English strings
+    Localization strings (DowngradeError / LaunchAfterInstall) come from
+    packaging/msi/localization/<culture>.wxl via WiX -loc.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
@@ -46,7 +47,7 @@
     <!-- MSI ignores the fourth version field, so same-first-three upgrades must
          be opt-in. This lets a newer dev (or stable) build replace an older one
          with the same X.Y.Z without an uninstall first. -->
-    <MajorUpgrade DowngradeErrorMessage="$(var.DowngradeText)"
+    <MajorUpgrade DowngradeErrorMessage="!(loc.DowngradeError)"
                   AllowSameVersionUpgrades="yes" />
     <MediaTemplate EmbedCab="yes" />
     <UIRef Id="WixUI_ErrorProgressText" />
@@ -78,7 +79,7 @@
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
 
     <!-- Optional "Launch OpenTaskbar" checkbox on the completion dialog. -->
-    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="$(var.LaunchText)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.LaunchAfterInstall)" />
     <CustomAction Id="LaunchOpenTaskbar"
                   Directory="INSTALLFOLDER"
                   ExeCommand="OpenTaskbar.exe"

@@ -27,7 +27,13 @@ zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 roxmltree = "0.21"
-windows.workspace = true
+windows = { workspace = true, features = [
+  "Graphics_Capture",
+  "Graphics_DirectX_Direct3D11",
+  "Win32_Graphics_Direct3D_Fxc",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
+] }
 windows-core.workspace = true
 windows-numerics.workspace = true
 windows-sys.workspace = true

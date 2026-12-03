@@ -315,7 +315,9 @@ impl PreviewPopup {
         let default_glass = SpatialGlassConfig::disabled(true);
         configure_host_backdrop_window(hwnd as usize, true, false);
         let spatial_glass = None;
-        let dcomp_fg = None;
+        // `WS_EX_NOREDIRECTIONBITMAP` has no GDI redirection bitmap, so DirectComposition
+        // foreground presentation must stay active in both Glass and non-Glass modes.
+        let dcomp_fg = DCompForeground::new(hwnd as usize);
 
         set_dwm_u32(hwnd, DWMWA_EXCLUDED_FROM_PEEK, 1);
 
@@ -353,18 +355,22 @@ impl PreviewPopup {
         self.glass_tint_alpha = config.tint_alpha;
         self.glass_config = config;
         configure_host_backdrop_window(self.hwnd as usize, config.is_dark, config.enabled);
+        if self.dcomp_fg.is_none() {
+            self.dcomp_fg = DCompForeground::new(self.hwnd as usize);
+        }
         if config.enabled {
             if let Some(ref mut glass) = self.spatial_glass {
                 glass.apply_config(config);
             } else {
                 self.spatial_glass = SpatialGlassHost::attach(self.hwnd as usize, false, config);
             }
-            if self.dcomp_fg.is_none() {
-                self.dcomp_fg = DCompForeground::new(self.hwnd as usize);
-            }
         } else {
             self.spatial_glass = None;
-            self.dcomp_fg = None;
+        }
+        if self.visible {
+            unsafe {
+                InvalidateRect(self.hwnd, std::ptr::null(), 1);
+            }
         }
     }
 
@@ -563,7 +569,8 @@ impl PreviewPopup {
         let glass_mode = self.glass_mode;
         let glass_tint_alpha = self.glass_tint_alpha;
         let pal = design::active_palette(is_dark);
-        let use_spatial_glass = self.dcomp_fg.is_some() && self.glass_config.enabled;
+        let use_spatial_glass =
+            self.spatial_glass.is_some() && self.dcomp_fg.is_some() && self.glass_config.enabled;
         let spatial_glass = &mut self.spatial_glass;
         let cards = &self.cards;
         let overflow_count = self.overflow_count;

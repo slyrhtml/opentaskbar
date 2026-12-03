@@ -855,8 +855,14 @@ pub fn create_theme(
 ) -> Result<ThemePack, String> {
     let base_name = based_on_id
         .and_then(|id| ThemePack::load(&root().join(id)).ok())
-        .map(|pack| format!("{} Copy", pack.display_name()))
-        .unwrap_or_else(|| "My Theme".to_owned());
+        .map(|pack| {
+            format!(
+                "{} {}",
+                pack.display_name(),
+                opentaskbar_core::i18n::t("ThemePackCopySuffix")
+            )
+        })
+        .unwrap_or_else(|| opentaskbar_core::i18n::t("ThemePackNewDefault"));
     create_theme_named(&base_name, None, based_on_id, preserve_original_icons)
 }
 

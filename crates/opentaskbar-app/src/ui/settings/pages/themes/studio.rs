@@ -77,7 +77,7 @@ impl SettingsView {
                 self.apply_theme_change(Some(window), true, cx);
             }
             Err(err) => {
-                self.theme_status = loc::t_fmt("ThemeSaveFailed", &[&err]);
+                self.theme_status = loc::t_fmt("ThemeSaveFailed", &[&localize_theme_error(&err)]);
                 cx.notify();
             }
         }
@@ -375,7 +375,7 @@ impl SettingsView {
             .bg(rgba(t.surface_muted))
             .border_1()
             .border_color(rgba(if name_focused {
-                t.line_strong
+                t.focus_indicator
             } else {
                 t.border
             }))

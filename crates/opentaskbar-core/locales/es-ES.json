@@ -315,6 +315,7 @@
     "AnimRepeat": "Repeticiones",
     "AnimLoop": "Repetir mientras el cursor esté encima",
     "AnimResetAll": "Restablecer todas las animaciones",
+    "AnimGenieEffect": "Transición de ventanas Genio",
     "General": "General",
     "Appearance": "Apariencia",
     "PreviewFlyout": "Vista previa del panel",
@@ -463,7 +464,7 @@
     "MirrorMainDock": "Duplicar el dock principal",
     "MirrorMainDockDescription": "Usa el diseño, las aplicaciones fijadas y los widgets del dock principal en otras pantallas.",
     "RevealDockOnWinKey": "Mostrar el dock al pulsar la tecla Windows",
-    "RevealDockOnWinKeyDescription": "Muestra de inmediato el dock oculto automáticamente al pulsar la tecla Windows.",
+    "RevealDockOnWinKeyDescription": "Muestra de inmediato el dock al pulsar la tecla Windows cuando está oculto por ocultación automática o una aplicación a pantalla completa.",
     "SecondaryAppsDescription": "Elija qué ventanas abiertas aparecen en los docks secundarios.",
     "SecondaryAppsCurrent": "Solo ventanas en esta pantalla",
     "SecondaryAppsAll": "Todas las ventanas abiertas",
@@ -814,7 +815,8 @@
     "DisplayIslandWidgetsDesc": "Elige dónde aparecen los widgets activos sin perder las asignaciones guardadas.",
     "DisplayOpenSettings": "Administrar pantallas",
     "DisplaySingleMonitorHint": "Hay una pantalla conectada. Las opciones multipantalla se activan al conectar otro monitor.",
-    "DisplayDisconnectedNote": "La pantalla principal guardada ({0}) está desconectada. Se usa la pantalla principal hasta que se reconecte."
+    "DisplayDisconnectedNote": "La pantalla principal guardada ({0}) está desconectada. Se usa la pantalla principal hasta que se reconecte.",
+    "AppGroupDefaultName": "Grupo {0}"
   },
   "widgets": {
     "AiUsageCompact": "Uso de IA compacto",
@@ -1177,7 +1179,9 @@
     "WidgetApprovalRequired": "Se requiere aprobación",
     "WidgetCountEmpty": "Vacío",
     "AiUsageUnknownProvider": "Proveedor de IA desconocido",
-    "IslandGapLabel": "Separación de islas"
+    "IslandGapLabel": "Separación de islas",
+    "HudNumLockOn": "Bloq Num ACTIVADO",
+    "HudNumLockOff": "Bloq Num DESACTIVADO"
   },
   "common": {
     "SearchButtonColor": "Color del icono de búsqueda",
@@ -1382,7 +1386,10 @@
     "SearchSectionAiAgentMonitor": "Monitor de agentes de IA",
     "SearchSectionBehaviorDisplays": "Comportamiento y pantallas",
     "SearchSectionMotion": "Movimiento",
-    "SearchSectionLayoutDimensions": "Diseño y dimensiones"
+    "SearchSectionLayoutDimensions": "Diseño y dimensiones",
+    "ErrorPinAppUnavailable": "No se pudo fijar la aplicación. Su ejecutable o acceso directo no está disponible.",
+    "ErrorPinBackgroundTargetEmpty": "No se pudo fijar la aplicación en segundo plano. El destino de fijado está vacío.",
+    "ErrorSaveDockPin": "No se pudo guardar el anclaje del dock. Comprueba que la carpeta de configuración sea escribible e inténtalo de nuevo."
   },
   "telemetry": {
     "StorageFree": "{0} GiB libres",
