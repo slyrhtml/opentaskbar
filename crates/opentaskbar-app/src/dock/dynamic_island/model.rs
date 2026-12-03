@@ -464,6 +464,8 @@ pub struct DynamicIslandWindow {
     /// persist this island's custom landing spot.
     pub(crate) position_key: String,
     pub(crate) hovered_btn: Option<IslandButton>,
+    /// Pointer over the expanded Media timeline bar (thumb grows on the next repaint).
+    pub(crate) hovered_media_bar: bool,
     pub(crate) pressed_btn: Option<IslandButton>,
     pub(crate) hovered_chip: Option<usize>,
     pub(crate) hovered_widget_sub: Option<u8>,

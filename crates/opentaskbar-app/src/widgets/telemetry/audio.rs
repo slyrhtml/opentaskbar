@@ -224,6 +224,9 @@ pub fn media_seek(secs: u64) -> bool {
 
 /// Seeks the active SMTC session to fractional `secs` from the start of the current track,
 /// honouring `StartTime`, `EndTime`, and `Controls().IsPlaybackPositionEnabled()`.
+///
+/// Blocking: never call this from the UI thread. Scrub/seek UI goes through
+/// [`request_media_seek`], which runs this on a worker and coalesces requests.
 pub fn media_seek_secs(secs: f64) -> bool {
     use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
     if !secs.is_finite() || secs < 0.0 {
@@ -268,4 +271,20 @@ pub fn media_seek_secs(secs: f64) -> bool {
         .TryChangePlaybackPositionAsync(ticks)
         .and_then(|op| op.join())
         .unwrap_or(false)
+}
+
+/// Spawns [`media_seek_secs`] on a short-lived worker so the UI thread never blocks on the
+/// WinRT round-trip. Callers coalesce pointer samples with [`SeekCoalescer`] before requesting.
+pub fn request_media_seek(target_secs: f64) -> bool {
+    match std::thread::Builder::new()
+        .name("media-seek".to_owned())
+        .spawn(move || {
+            let _ = media_seek_secs(target_secs);
+        }) {
+        Ok(_) => true,
+        Err(err) => {
+            opentaskbar_core::log::warn(format!("Media seek worker failed: {err}"));
+            false
+        }
+    }
 }

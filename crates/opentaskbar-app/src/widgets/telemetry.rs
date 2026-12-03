@@ -84,6 +84,7 @@ mod http;
 mod model;
 mod network;
 mod night_light;
+mod seek;
 mod smtc;
 mod weather;
 
@@ -96,6 +97,7 @@ pub use self::http::*;
 pub use self::model::*;
 pub use self::network::*;
 pub use self::night_light::*;
+pub use self::seek::*;
 pub use self::smtc::*;
 pub use self::weather::*;
 

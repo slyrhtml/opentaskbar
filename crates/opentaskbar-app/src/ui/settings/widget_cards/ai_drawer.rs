@@ -342,7 +342,11 @@ impl SettingsView {
                 .rounded(px(7.0))
                 .bg(rgba(t.surface))
                 .border_1()
-                .border_color(rgba(if is_focused { t.line_strong } else { t.border }))
+                .border_color(rgba(if is_focused {
+                    t.focus_indicator
+                } else {
+                    t.border
+                }))
                 .cursor_text()
                 .on_click(cx.listener(move |_, _, window, cx| {
                     focus_for_click.focus(window);

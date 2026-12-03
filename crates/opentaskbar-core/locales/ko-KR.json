@@ -315,6 +315,7 @@
     "AnimRepeat": "반복 횟수",
     "AnimLoop": "마우스를 올린 동안 반복",
     "AnimResetAll": "모든 애니메이션 초기화",
+    "AnimGenieEffect": "지니 창 전환 효과",
     "General": "일반",
     "Appearance": "모양",
     "PreviewFlyout": "플라이아웃 미리보기",
@@ -463,7 +464,7 @@
     "MirrorMainDock": "기본 독 미러링",
     "MirrorMainDockDescription": "다른 디스플레이에서도 기본 독의 레이아웃, 고정된 앱 및 위젯을 표시합니다.",
     "RevealDockOnWinKey": "Windows 키를 누르면 독 표시",
-    "RevealDockOnWinKeyDescription": "자동 숨김이 켜져 있을 때 Windows 키를 누르면 독을 즉시 표시합니다.",
+    "RevealDockOnWinKeyDescription": "자동 숨김이나 전체 화면 앱으로 독이 숨겨져 있을 때 Windows 키를 누르면 독을 즉시 표시합니다.",
     "SecondaryAppsDescription": "보조 디스플레이 독에 표시할 열려 있는 창을 선택합니다.",
     "SecondaryAppsCurrent": "이 디스플레이의 창만",
     "SecondaryAppsAll": "모든 열린 창",
@@ -814,7 +815,8 @@
     "DisplayIslandWidgetsDesc": "저장된 배치를 유지하면서 활성 위젯이 표시될 위치를 선택합니다.",
     "DisplayOpenSettings": "디스플레이 관리",
     "DisplaySingleMonitorHint": "디스플레이가 1개 연결되어 있습니다. 다른 모니터를 연결하면 다중 디스플레이 옵션이 활성화됩니다.",
-    "DisplayDisconnectedNote": "저장된 기본 디스플레이({0})의 연결이 끊어졌습니다. 다시 연결될 때까지 주 디스플레이를 사용합니다."
+    "DisplayDisconnectedNote": "저장된 기본 디스플레이({0})의 연결이 끊어졌습니다. 다시 연결될 때까지 주 디스플레이를 사용합니다.",
+    "AppGroupDefaultName": "그룹 {0}"
   },
   "widgets": {
     "AiUsageCompact": "AI 사용량 간단히 보기",
@@ -1177,7 +1179,9 @@
     "WidgetApprovalRequired": "승인이 필요합니다",
     "WidgetCountEmpty": "비어 있음",
     "AiUsageUnknownProvider": "알 수 없는 AI 공급자",
-    "IslandGapLabel": "아일랜드 간격"
+    "IslandGapLabel": "아일랜드 간격",
+    "HudNumLockOn": "Num Lock 켜짐",
+    "HudNumLockOff": "Num Lock 꺼짐"
   },
   "common": {
     "SearchButtonColor": "검색 아이콘 색",
@@ -1382,7 +1386,10 @@
     "SearchSectionAiAgentMonitor": "AI 에이전트 모니터",
     "SearchSectionBehaviorDisplays": "동작 및 디스플레이",
     "SearchSectionMotion": "모션",
-    "SearchSectionLayoutDimensions": "레이아웃 및 크기"
+    "SearchSectionLayoutDimensions": "레이아웃 및 크기",
+    "ErrorPinAppUnavailable": "앱을 고정할 수 없습니다. 실행 파일이나 바로 가기를 사용할 수 없습니다.",
+    "ErrorPinBackgroundTargetEmpty": "백그라운드 앱을 고정할 수 없습니다. 고정 대상이 비어 있습니다.",
+    "ErrorSaveDockPin": "독 고정을 저장할 수 없습니다. 설정 폴더에 쓸 수 있는지 확인한 후 다시 시도하세요."
   },
   "telemetry": {
     "StorageFree": "{0} GiB 사용 가능",

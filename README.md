@@ -58,6 +58,7 @@ Changes apply while the dock is running.
 | **Click press** | Settings → Animations | How far an icon presses in, or not at all |
 | **Mouse-over, launch, window restore and attention effects** | Settings → Animations | None, hop, bounce, pulse, swing, spin, jelly, shake or blink, each with strength, duration and repeat. A mouse-over effect can also repeat while you hover |
 | **New and closing icon effects** | Settings → Animations | New icons can grow and rise, fade, pop or spin; closing icons can shrink and fade, fade, drop or spin. Either can be turned off |
+| **Genie window transition** | Settings → Animations | Optional window animation when minimizing from the dock. A recent Genie minimize can also animate the same window back. Windows handles the action normally when there is no usable frame |
 
 The Settings window itself has a flat, neutral look: small corners, grey focus and selection colors, and themes listed with samples of their colors.
 

@@ -4,6 +4,90 @@
 #![allow(clippy::redundant_closure_for_method_calls)]
 use crate::ui::settings::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WidgetGridRow<'a> {
+    Expanded(&'a str),
+    Columns {
+        cards: [&'a str; 2],
+        count: usize,
+        columns: usize,
+    },
+}
+
+/// Minimum width needed by one collapsed card (padding/border chrome + controls +
+/// readable text) at `font_scale` (`1.0` = 13 px reference scale).
+pub(crate) fn widget_card_min_width(font_scale: f32) -> f32 {
+    let scale = if font_scale.is_finite() {
+        font_scale.max(1.0)
+    } else {
+        1.0
+    };
+    let chrome = widget_card::PADDING * 2.0 + 2.0;
+    chrome + (widget_card::MIN_CONTENT_WIDTH - chrome) * scale
+}
+
+/// Computes `1` or `2` widget grid columns deterministically from available content width
+/// and UI font scale so two-column cards never squish below a readable width.
+pub(crate) fn widget_grid_columns(available_width: f32, font_scale: f32) -> usize {
+    if !available_width.is_finite() {
+        return 1;
+    }
+    let min_two_col = widget_card_min_width(font_scale) * 2.0 + widget_card::COLUMN_GAP;
+    if available_width >= min_two_col { 2 } else { 1 }
+}
+
+/// Column width formula `(AvailableContentWidth - ColumnGap) / Columns` for tests and
+/// geometry checks; live GPUI slots use zero-padding `flex_1().min_w_0()` wrappers so
+/// Taffy resolves the exact same division inside the active scroll container.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn widget_column_width(available_width: f32, columns: usize) -> f32 {
+    if !available_width.is_finite() {
+        return 0.0;
+    }
+    let cols = columns.max(1);
+    let total_gap = widget_card::COLUMN_GAP * (cols - 1) as f32;
+    ((available_width - total_gap) / cols as f32).max(0.0)
+}
+
+/// Pure row planner shared with tests: pairs collapsed cards up to `columns` (`1` or `2`)
+/// and flushes expanded cards onto their own full-width row.
+pub(crate) fn plan_widget_rows<'a>(
+    ids: &[&'a str],
+    expanded_id: Option<&str>,
+    columns: usize,
+) -> Vec<WidgetGridRow<'a>> {
+    let cols = columns.clamp(1, 2);
+    let mut rows = Vec::new();
+    let mut pending: Vec<&'a str> = Vec::with_capacity(cols);
+
+    let flush = |pending: &mut Vec<&'a str>, rows: &mut Vec<WidgetGridRow<'a>>| {
+        if pending.is_empty() {
+            return;
+        }
+        let count = pending.len();
+        rows.push(WidgetGridRow::Columns {
+            cards: [pending[0], pending.get(1).copied().unwrap_or("")],
+            count,
+            columns: cols,
+        });
+        pending.clear();
+    };
+
+    for &id in ids {
+        if expanded_id == Some(id) && widget_has_card_drawer(id) {
+            flush(&mut pending, &mut rows);
+            rows.push(WidgetGridRow::Expanded(id));
+        } else {
+            pending.push(id);
+            if pending.len() >= cols {
+                flush(&mut pending, &mut rows);
+            }
+        }
+    }
+    flush(&mut pending, &mut rows);
+    rows
+}
+
 impl SettingsView {
     pub(crate) fn render_widgets(
         &self,
@@ -31,8 +115,7 @@ impl SettingsView {
             out.push(
                 div()
                     .w_full()
-                    .pt(px(4.0))
-                    .px(px(2.0))
+                    .pt(px(spacing::SM))
                     .text_size(px(fonts::scaled_size(12.0)))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgba(t.text_secondary))
@@ -40,40 +123,46 @@ impl SettingsView {
                     .into_any_element(),
             );
 
-            // Lay out cards in pairs, allowing any expanded card to span full width cleanly.
-            let mut pending_row: Vec<&'static widgets::WidgetDescriptor> = Vec::new();
-            let flush_row = |pending: &mut Vec<&'static widgets::WidgetDescriptor>,
-                             out: &mut Vec<AnyElement>,
-                             this: &Self,
-                             cx: &mut Context<Self>| {
-                if pending.is_empty() {
-                    return;
-                }
-                let mut row = div().w_full().flex_shrink_0().flex().gap(px(12.0));
-                for &w in pending.iter() {
-                    row = row.child(this.render_widget_card(w, t, is_dark, window, cx));
-                }
-                if pending.len() < columns {
-                    row = row.child(div().flex_1());
-                }
-                out.push(row.into_any_element());
-                pending.clear();
-            };
-
-            for &w in &items {
-                let is_expanded =
-                    widget_has_card_drawer(w.id) && self.expanded_widget == Some(w.id);
-                if is_expanded {
-                    flush_row(&mut pending_row, &mut out, self, cx);
-                    out.push(self.render_widget_card(w, t, is_dark, window, cx));
-                } else {
-                    pending_row.push(w);
-                    if pending_row.len() >= columns {
-                        flush_row(&mut pending_row, &mut out, self, cx);
+            let item_ids: Vec<&'static str> = items.iter().map(|w| w.id).collect();
+            let planned = plan_widget_rows(&item_ids, self.expanded_widget, columns);
+            for grid_row in planned {
+                match grid_row {
+                    WidgetGridRow::Expanded(wid) => {
+                        if let Some(&w) = items.iter().find(|w| w.id == wid) {
+                            out.push(self.render_widget_card(w, t, is_dark, window, cx));
+                        }
+                    }
+                    WidgetGridRow::Columns {
+                        cards,
+                        count,
+                        columns: cols,
+                    } => {
+                        let mut row = div()
+                            .w_full()
+                            .flex_shrink_0()
+                            .flex()
+                            .gap(px(widget_card::COLUMN_GAP));
+                        // Wrap every card (and any trailing empty slot) in an undecorated
+                        // zero-padding `flex_1().min_w_0()` slot. Without this, Taffy floors
+                        // a card's `flex_basis: 0%` at its padding + border (28 DIP) while
+                        // an empty spacer starts at 0, leaving lone cards 28 DIP wider.
+                        for &wid in cards.iter().take(count) {
+                            if let Some(&w) = items.iter().find(|w| w.id == wid) {
+                                row = row.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(self.render_widget_card(w, t, is_dark, window, cx)),
+                                );
+                            }
+                        }
+                        for _ in count..cols {
+                            row = row.child(div().flex_1().min_w_0());
+                        }
+                        out.push(row.into_any_element());
                     }
                 }
             }
-            flush_row(&mut pending_row, &mut out, self, cx);
         }
 
         if self.widget_category != "All" {

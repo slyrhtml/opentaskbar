@@ -1228,3 +1228,80 @@ fn shell_button_colors_are_saved_only_once_chosen() {
     let saved = serde_json::to_value(chosen).unwrap();
     assert_eq!(saved["TaskViewButtonColor"], "#10B981");
 }
+
+#[test]
+fn merged_write_keeps_edits_another_window_saved_after_our_snapshot() {
+    // Reproduces the settings-loss race: the dock holds a snapshot, the Settings
+    // window saves a theme change, and the dock then writes its own change. A
+    // whole-snapshot write used to revert the Settings theme; the merge must keep it.
+    let (dir, path) = temp_settings("merge-race");
+    let baseline = DockSettings::default();
+    save_to(&path, &baseline).unwrap();
+
+    // Settings window: theme -> Dark, persisted while the dock still holds `baseline`.
+    let mut from_settings = baseline.clone();
+    from_settings.theme = AppTheme::Dark;
+    save_to(&path, &from_settings).unwrap();
+
+    // Dock: pins an app, then writes through the merge helper.
+    let mut from_dock = baseline.clone();
+    from_dock
+        .user_pinned_apps
+        .push("dock-pinned.exe".to_owned());
+    let latest = load_from(&path);
+    let merged =
+        opentaskbar_core::settings::merge_edited_settings(&baseline, &from_dock, latest).unwrap();
+    save_to(&path, &merged).unwrap();
+
+    let saved = load_from(&path);
+    assert_eq!(saved.theme, AppTheme::Dark, "Settings theme must survive");
+    assert_eq!(saved.user_pinned_apps, ["dock-pinned.exe"]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn merged_write_merges_unrelated_map_entries_from_both_windows() {
+    // Map fields (placements, `extra`) merge per key so two windows editing
+    // different entries both survive instead of the later writer dropping one.
+    let baseline = DockSettings::default();
+    let mut edited = baseline.clone();
+    edited
+        .dynamic_island_placements
+        .insert("Clock".to_owned(), "*".to_owned());
+    edited
+        .extra
+        .insert("TrayUseCustomMenu".to_owned(), serde_json::json!(true));
+
+    let mut latest = baseline.clone();
+    latest
+        .dynamic_island_placements
+        .insert("Weather".to_owned(), r"\\.\DISPLAY1".to_owned());
+    latest.extra.insert(
+        "ThemeTokens".to_owned(),
+        serde_json::json!({ "Accent": "#112233" }),
+    );
+
+    let merged =
+        opentaskbar_core::settings::merge_edited_settings(&baseline, &edited, latest).unwrap();
+    assert_eq!(merged.dynamic_island_placements.len(), 2);
+    assert_eq!(
+        merged
+            .dynamic_island_placements
+            .get("Weather")
+            .map(String::as_str),
+        Some(r"\\.\DISPLAY1")
+    );
+    assert!(merged.extra.contains_key("TrayUseCustomMenu"));
+    assert!(merged.extra.contains_key("ThemeTokens"));
+}
+
+#[test]
+fn merged_write_without_concurrent_change_equals_the_edit() {
+    let baseline = DockSettings::default();
+    let mut edited = baseline.clone();
+    edited.auto_hide = AutoHideMode::Always;
+    let merged =
+        opentaskbar_core::settings::merge_edited_settings(&baseline, &edited, baseline.clone())
+            .unwrap();
+    assert_eq!(merged, edited);
+}

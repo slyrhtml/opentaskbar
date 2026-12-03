@@ -315,6 +315,7 @@
     "AnimRepeat": "Powtórzenia",
     "AnimLoop": "Powtarzaj, gdy kursor jest na ikonie",
     "AnimResetAll": "Przywróć wszystkie animacje",
+    "AnimGenieEffect": "Efekt Genie dla okien",
     "General": "Ogólne",
     "Appearance": "Wygląd",
     "PreviewFlyout": "Podgląd panelu",
@@ -463,7 +464,7 @@
     "MirrorMainDock": "Klonuj główny dok",
     "MirrorMainDockDescription": "Używaj układu, przypiętych aplikacji i widżetów głównego doku na pozostałych ekranach.",
     "RevealDockOnWinKey": "Pokaż dok po naciśnięciu klawisza Windows",
-    "RevealDockOnWinKeyDescription": "Natychmiast pokazuje automatycznie ukryty dok po naciśnięciu klawisza Windows.",
+    "RevealDockOnWinKeyDescription": "Natychmiast pokazuje dok po naciśnięciu klawisza Windows, gdy jest ukryty przez automatyczne ukrywanie lub aplikację w trybie pełnoekranowym.",
     "SecondaryAppsDescription": "Wybierz okna wyświetlane na dokach dodatkowych ekranów.",
     "SecondaryAppsCurrent": "Tylko okna na tym ekranie",
     "SecondaryAppsAll": "Wszystkie otwarte okna",
@@ -814,7 +815,8 @@
     "DisplayIslandWidgetsDesc": "Wybierz, gdzie wyświetlają się aktywne widżety bez utraty zapisanych przypisań.",
     "DisplayOpenSettings": "Zarządzaj ekranami",
     "DisplaySingleMonitorHint": "Podłączono jeden ekran. Opcje wielu ekranów odblokują się po podłączeniu kolejnego monitora.",
-    "DisplayDisconnectedNote": "Zapisany główny ekran ({0}) jest odłączony. Do czasu ponownego podłączenia używany jest ekran podstawowy."
+    "DisplayDisconnectedNote": "Zapisany główny ekran ({0}) jest odłączony. Do czasu ponownego podłączenia używany jest ekran podstawowy.",
+    "AppGroupDefaultName": "Grupa {0}"
   },
   "widgets": {
     "AiUsageCompact": "Kompaktowe użycie AI",
@@ -1177,7 +1179,9 @@
     "WidgetApprovalRequired": "Wymagane zatwierdzenie",
     "WidgetCountEmpty": "Puste",
     "AiUsageUnknownProvider": "Nieznany dostawca AI",
-    "IslandGapLabel": "Odstęp między wyspami"
+    "IslandGapLabel": "Odstęp między wyspami",
+    "HudNumLockOn": "Num Lock WŁ.",
+    "HudNumLockOff": "Num Lock WYŁ."
   },
   "common": {
     "SearchButtonColor": "Kolor ikony wyszukiwania",
@@ -1382,7 +1386,10 @@
     "SearchSectionAiAgentMonitor": "Monitor agenta AI",
     "SearchSectionBehaviorDisplays": "Zachowanie i ekrany",
     "SearchSectionMotion": "Ruch",
-    "SearchSectionLayoutDimensions": "Układ i wymiary"
+    "SearchSectionLayoutDimensions": "Układ i wymiary",
+    "ErrorPinAppUnavailable": "Nie można przypiąć aplikacji. Jej plik wykonywalny lub skrót jest niedostępny.",
+    "ErrorPinBackgroundTargetEmpty": "Nie można przypiąć aplikacji w tle. Cel przypięcia jest pusty.",
+    "ErrorSaveDockPin": "Nie można zapisać przypięcia do doku. Sprawdź, czy folder ustawień ma uprawnienia do zapisu, i spróbuj ponownie."
   },
   "telemetry": {
     "StorageFree": "Wolne: {0} GiB",

@@ -211,7 +211,7 @@ pub fn searchable_dropdown(
         theme.border
     };
     let hover_bg = theme.surface_hover;
-    let ring = theme.line_strong;
+    let ring = theme.focus_indicator;
 
     let mut trigger_left = div()
         .flex()
@@ -239,39 +239,49 @@ pub fn searchable_dropdown(
             .child(current_label),
     );
 
-    let toggle = on_toggle.clone();
-    let trigger = div()
-        .id(SharedString::from(format!("sdd-trig-{id}")))
-        .min_w(px(CONTROL_RAIL_WIDTH))
-        .h(px(32.0))
-        .px(px(11.0))
-        .rounded(px(CONTROL_RADIUS))
-        .bg(rgba(trigger_bg))
-        .border_1()
-        .border_color(rgba(trigger_border))
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(10.0))
-        .cursor_pointer()
-        .tab_index(0)
-        .focus(move |style| style.border_color(rgba(ring)))
-        .hover(move |s| s.bg(rgba(hover_bg)))
-        .active(|s| s.opacity(0.88))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+    let toggle_mouse = on_toggle.clone();
+    let toggle_key = on_toggle;
+    let trigger = apply_focus_ring(
+        div()
+            .id(SharedString::from(format!("sdd-trig-{id}")))
+            .min_w(px(CONTROL_RAIL_WIDTH))
+            .h(px(32.0))
+            .px(px(11.0))
+            .rounded(px(CONTROL_RADIUS))
+            .bg(rgba(trigger_bg))
+            .border_1()
+            .border_color(rgba(trigger_border))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .cursor_pointer()
+            .tab_index(0),
+        theme,
+        FocusPolicy::FocusVisible,
+    )
+    .hover(move |s| s.bg(rgba(hover_bg)))
+    .active(|s| s.opacity(0.88))
+    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        cx.stop_propagation();
+        toggle_mouse(window, cx);
+    })
+    .on_click(move |event, window, cx| {
+        if event.is_keyboard() {
             cx.stop_propagation();
-            toggle(window, cx);
-        })
-        .child(trigger_left)
-        .child(icon_glyph(
-            if open { "\u{E70E}" } else { "\u{E70D}" },
-            10.0,
-            if open {
-                theme.accent
-            } else {
-                theme.text_secondary
-            },
-        ));
+            toggle_key(window, cx);
+        }
+    })
+    .child(trigger_left)
+    .child(icon_glyph(
+        if open { "\u{E70E}" } else { "\u{E70D}" },
+        10.0,
+        if open {
+            theme.accent
+        } else {
+            theme.text_secondary
+        },
+    ));
 
     let mut wrap = div().relative().flex_shrink_0().child(trigger);
 
@@ -436,24 +446,28 @@ pub fn searchable_dropdown(
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                div()
-                    .id(SharedString::from(format!("sdd-input-{id}")))
-                    .track_focus(focus)
-                    .tab_index(0)
-                    .h(px(28.0))
-                    .mb(px(4.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
-                    .bg(rgba(theme.surface_muted))
-                    .border_1()
-                    .border_color(rgba(theme.border))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .cursor_text()
-                    .on_key_down(key_handler)
-                    .child(icon_glyph("\u{E721}", 11.0, theme.text_secondary))
-                    .child(input_value),
+                apply_focus_ring(
+                    div()
+                        .id(SharedString::from(format!("sdd-input-{id}")))
+                        .track_focus(focus)
+                        .tab_index(0)
+                        .h(px(28.0))
+                        .mb(px(4.0))
+                        .px(px(8.0))
+                        .rounded(px(6.0))
+                        .bg(rgba(theme.surface_muted))
+                        .border_1()
+                        .border_color(rgba(theme.border))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .cursor_text(),
+                    theme,
+                    FocusPolicy::Always,
+                )
+                .on_key_down(key_handler)
+                .child(icon_glyph("\u{E721}", 11.0, theme.text_secondary))
+                .child(input_value),
             );
 
         if filtered.is_empty() {

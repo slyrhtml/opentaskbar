@@ -1073,3 +1073,22 @@ fn dynamic_island_pinned_round_trips_through_settings_json() {
     let loaded: DockSettings = serde_json::from_str(&json).expect("deserialize settings");
     assert!(loaded.dynamic_island_pinned());
 }
+
+#[test]
+fn media_timeline_ratio_scales_thumb_inset_for_pointer_dpi() {
+    use crate::dock::dynamic_island::input::media_progress_ratio_px;
+    use crate::widgets::media_ext::island_slider_thumb_radius;
+    let radius_dip = island_slider_thumb_radius(0.0);
+    // 150% DPI: physical-pixel taps at both ends of a pixel-width bar map to 0/1.
+    for dpi in [1.0_f32, 1.5, 2.0] {
+        let width_px = 200.0 * dpi;
+        assert!((media_progress_ratio_px(0.0, width_px, radius_dip, dpi) - 0.0).abs() < 1e-6);
+        assert!((media_progress_ratio_px(width_px, width_px, radius_dip, dpi) - 1.0).abs() < 1e-6);
+    }
+    // A zero/NaN DPI falls back to 1.0 instead of collapsing the inset.
+    let w = 200.0;
+    assert_eq!(
+        media_progress_ratio_px(0.0, w, radius_dip, 0.0),
+        media_progress_ratio_px(0.0, w, radius_dip, 1.0)
+    );
+}

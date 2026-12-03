@@ -484,6 +484,23 @@ impl SettingsView {
                         cx,
                     ),
                 ),
+                dim_when(
+                    !enabled,
+                    self.target_row(
+                        "AnimGenieEffect",
+                        t,
+                        None,
+                        loc::t("AnimGenieEffect"),
+                        self.bool_switch(
+                            "sw-anim-genie",
+                            t,
+                            self.settings.genie_effect,
+                            |s| &mut s.genie_effect,
+                            cx,
+                        ),
+                    ),
+                )
+                .into_any_element(),
                 self.target_row(
                     "AnimResetAll",
                     t,
@@ -496,6 +513,7 @@ impl SettingsView {
                         ButtonVariant::Secondary,
                         cx.listener(|this, _, _, cx| {
                             this.settings.icon_animations = IconAnimationSettings::default();
+                            this.settings.genie_effect = false;
                             this.auto_save(cx);
                         }),
                     ),

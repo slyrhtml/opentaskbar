@@ -645,3 +645,217 @@ fn media_timeline_row_layout_aligns_labels_and_handles_long_durations_across_wid
         );
     }
 }
+
+// --- BUG-04: drag-owned timeline, seek coalescing, consistent thumb geometry ---
+
+/// Stamped SMTC snapshot for one bounded track (`epoch` is the timeline origin).
+fn drag_snapshot(
+    position: f64,
+    duration: f64,
+    age_secs: f64,
+    epoch: Instant,
+) -> MediaSessionSnapshot {
+    MediaSessionSnapshot {
+        title: "song".into(),
+        artist: "artist".into(),
+        session_id: "drag-session".into(),
+        playing: true,
+        can_seek: true,
+        timeline_status: TimelineStatus::Ready,
+        position_secs: position.floor().max(0.0) as u64,
+        position_secs_f64: position,
+        duration_secs: duration.round() as u64,
+        duration_secs_f64: duration,
+        timeline_updated_at: Some(epoch + std::time::Duration::from_secs_f64(age_secs.max(0.0))),
+        ..MediaSessionSnapshot::default()
+    }
+}
+
+fn apply_snapshot(
+    timeline: &mut MediaTimeline,
+    snap: &MediaSessionSnapshot,
+    epoch: Instant,
+    now: f64,
+) {
+    timeline.update(timeline_from_snapshot(snap, epoch), 1.0, now, now);
+}
+
+#[test]
+fn provider_sample_during_drag_hold_does_not_move_the_pointer_owned_position() {
+    let epoch = Instant::now();
+    let snap = drag_snapshot(10.0, 240.0, 0.0, epoch);
+    let mut timeline = MediaTimeline::default();
+    apply_snapshot(&mut timeline, &snap, epoch, 0.0);
+    let drag = MediaDrag::new(0.75, 240.0, &snap.session_identity());
+    timeline.begin_drag_hold(drag.position_secs, 0.5);
+    assert!(timeline.drag_hold());
+    // A 1 Hz provider sample arrives mid-drag and reports the *old* position.
+    let mid = drag_snapshot(12.0, 240.0, 1.0, epoch);
+    apply_snapshot(&mut timeline, &mid, epoch, 1.0);
+    let shown = displayed_position_with_drag(&timeline, &mid, Some(&drag), 1.0);
+    assert!(
+        (shown - 180.0).abs() < 1e-6,
+        "drag owns 0.75 * 240 = 180s, got {shown}"
+    );
+    // Pausing mid-drag keeps the same dragged position (transport state still applies).
+    let paused = MediaSessionSnapshot {
+        playing: false,
+        ..mid
+    };
+    apply_snapshot(&mut timeline, &paused, epoch, 1.2);
+    let shown = displayed_position_with_drag(&timeline, &paused, Some(&drag), 9.0);
+    assert!((shown - 180.0).abs() < 1e-6);
+    assert!(timeline.drag_hold());
+    // Ending the hold lets the provider own the clock again.
+    timeline.end_drag_hold();
+    assert!(!timeline.drag_hold());
+}
+
+#[test]
+fn release_commits_the_dragged_position_and_following_seek_completes() {
+    let epoch = Instant::now();
+    let snap = drag_snapshot(10.0, 240.0, 0.0, epoch);
+    let mut timeline = MediaTimeline::default();
+    apply_snapshot(&mut timeline, &snap, epoch, 0.0);
+    timeline.begin_drag_hold(timeline.position_at(0.5), 0.5);
+    timeline.end_drag_hold();
+    timeline.confirm_seek(timeline.position_at(0.6), 0.6);
+    let committed = timeline.position_at(0.6);
+    // The provider still echoes the pre-drag position: rejected, the released anchor wins.
+    let stale = drag_snapshot(10.0, 240.0, 0.7, epoch);
+    let sample = timeline_from_snapshot(&stale, epoch);
+    timeline.update(sample, 1.0, 1.3, 1.3);
+    assert!(
+        (timeline.position_at(1.3) - committed).abs() < 0.5,
+        "committed {committed}, got {}",
+        timeline.position_at(1.3)
+    );
+    // Once the provider catches up (a newer timestamp) the timeline follows it again.
+    let caught_up = drag_snapshot(181.6, 240.0, 1.5, epoch);
+    let sample = timeline_from_snapshot(&caught_up, epoch);
+    timeline.update(sample, 1.0, 6.0, 6.0);
+    assert!((timeline.position_at(6.0) - 186.1).abs() < 1e-6);
+}
+
+#[test]
+fn seek_coalescer_keeps_one_seek_in_flight_and_flushes_the_latest_target() {
+    let start = Instant::now();
+    let mut coalescer = crate::widgets::telemetry::SeekCoalescer::default();
+    // A burst of pointer samples: only the first is dispatched, the rest coalesce.
+    assert_eq!(coalescer.request(10.0, start), Some(10.0));
+    for (i, target) in [11.0_f64, 12.0, 13.0, 14.0].into_iter().enumerate() {
+        let at = start + std::time::Duration::from_millis(5 * (i as u64 + 1));
+        assert_eq!(coalescer.request(target, at), None);
+    }
+    assert!(coalescer.in_flight());
+    // The worker finishing releases the newest target (not the intermediate ones).
+    let next = coalescer.complete(start + std::time::Duration::from_millis(40));
+    assert_eq!(next, Some(14.0));
+    // Completing again with nothing pending dispatches nothing.
+    assert_eq!(
+        coalescer.complete(start + std::time::Duration::from_millis(80)),
+        None
+    );
+    // The final release target is never dropped even while a seek is in flight.
+    let mut coalescer = crate::widgets::telemetry::SeekCoalescer::default();
+    assert_eq!(coalescer.request(30.0, start), Some(30.0));
+    assert_eq!(coalescer.request(31.0, start), None);
+    assert_eq!(coalescer.complete(start), Some(31.0));
+}
+
+#[test]
+fn seek_coalescer_deduplicates_and_recovers_a_stalled_worker() {
+    let start = Instant::now();
+    let mut coalescer = crate::widgets::telemetry::SeekCoalescer::default();
+    assert_eq!(coalescer.request(5.0, start), Some(5.0));
+    assert_eq!(coalescer.complete(start), None);
+    // A repeated target right after dispatch is not sent twice.
+    assert_eq!(coalescer.request(5.1, start), None);
+    // A worker that has not finished within the interval is drained by the caller.
+    assert_eq!(coalescer.request(90.0, start), Some(90.0));
+    assert!(!coalescer.stalled(start + std::time::Duration::from_millis(10)));
+    assert!(coalescer.stalled(
+        start + crate::widgets::telemetry::SEEK_INTERVAL + std::time::Duration::from_millis(1)
+    ));
+    // Invalid targets never start a seek.
+    assert_eq!(coalescer.request(f64::NAN, start), None);
+    assert_eq!(coalescer.request(-1.0, start), None);
+}
+
+#[test]
+fn displayed_position_with_drag_is_stable_exact_and_clamped() {
+    let epoch = Instant::now();
+    let snap = drag_snapshot(5.0, 100.0, 0.0, epoch);
+    let mut timeline = MediaTimeline::default();
+    apply_snapshot(&mut timeline, &snap, epoch, 0.0);
+    timeline.begin_drag_hold(40.0, 0.0);
+    let mut drag = MediaDrag::new(0.4, 100.0, &snap.session_identity());
+    assert!(
+        (displayed_position_with_drag(&timeline, &snap, Some(&drag), 30.0) - 40.0).abs() < 1e-4
+    );
+    drag.update(2.5);
+    assert_eq!(
+        displayed_position_with_drag(&timeline, &snap, Some(&drag), 30.0),
+        100.0
+    );
+    drag.update(-3.0);
+    assert_eq!(
+        displayed_position_with_drag(&timeline, &snap, Some(&drag), 30.0),
+        0.0
+    );
+    // A drag that belongs to another track never overrides this snapshot.
+    let other = MediaDrag::new(0.9, 100.0, "other-artist");
+    let unrelated = displayed_position_with_drag(&timeline, &snap, Some(&other), 1.0);
+    assert!(
+        (unrelated - 100.0).abs() > 1.0,
+        "unrelated drag must not own the timeline, got {unrelated}"
+    );
+}
+
+#[test]
+fn island_progress_ratio_is_fractional_not_whole_seconds() {
+    let ratio = island_progress_ratio(10.5, 40.0).expect("bounded timeline");
+    assert!((ratio - 0.2625).abs() < 1e-6, "got {ratio}");
+    assert_eq!(island_progress_ratio(1.0, 0.0), None);
+    assert_eq!(island_progress_ratio(f64::NAN, 40.0), None);
+    assert_eq!(island_progress_ratio(41.0, 40.0), Some(1.0));
+    // Hit-testing and painting share the same thumb inset.
+    let radius = island_slider_thumb_radius(0.0);
+    assert!((island_slider_ratio_at(0.0, 200.0, radius) - 0.0).abs() < 1e-6);
+    assert!((island_slider_ratio_at(200.0, 200.0, radius) - 1.0).abs() < 1e-6);
+    assert!((island_slider_thumb_radius(1.0) - 6.5).abs() < 1e-6);
+    assert!((island_slider_thumb_radius(f32::NAN) - 5.5).abs() < 1e-6);
+}
+
+#[test]
+fn stale_echo_after_release_cannot_rewind_the_confirmed_drag_position() {
+    let epoch = Instant::now();
+    let snap = MediaSessionSnapshot {
+        title: "song".into(),
+        artist: "artist".into(),
+        session_id: "drag-session".into(),
+        timeline_status: TimelineStatus::Ready,
+        duration_secs_f64: 240.0,
+        position_secs_f64: 10.0,
+        ..MediaSessionSnapshot::default()
+    };
+    let mut timeline = MediaTimeline::default();
+    timeline.update(timeline_from_snapshot(&snap, epoch), 1.0, 0.0, 0.0);
+    // The drag commits 180 s at t=0.5 (release at t=0.6 confirms the same anchor).
+    timeline.begin_drag_hold(180.0, 0.5);
+    timeline.end_drag_hold();
+    timeline.confirm_seek(180.0, 0.6);
+    let released = timeline.position_at(0.6);
+    assert!((released - 180.0).abs() < 1e-6);
+    // A pre-drag echo that reports the old position arrives inside the hold window: the
+    // committed drag position wins instead of the slider rewinding under the pointer.
+    let echoed = timeline_from_snapshot(&snap, epoch);
+    timeline.update(echoed.clone(), 1.0, 1.0, 1.0);
+    timeline.update(echoed, 1.0, 1.3, 1.3);
+    // The slider advanced with the clock; the 10 s stale echo never pulled it back.
+    let shown = timeline.position_at(1.3);
+    assert!(
+        shown >= released - 1e-6 && shown < released + 1.0,
+        "stale echo moved the slider to {shown} (committed {released})"
+    );
+}

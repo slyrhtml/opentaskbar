@@ -55,6 +55,13 @@ pub struct FlyoutState<'a> {
     pub(crate) scroll_y: i32,
     pub(crate) targets: Vec<HitTarget>,
     pub(crate) hovered_id: Option<u32>,
+    /// Animated `0..=1` hover intensity per target id, stepped by the existing animation timer
+    /// so slider thumbs grow/shrink smoothly instead of snapping. Pruned to live targets.
+    pub(crate) hover_t: HashMap<u32, f32>,
+    /// While a slider thumb is animating the animation timer owns a frame loop
+    /// (stopped once every value settles; no continuous timer while idle).
+    pub(crate) hover_anim: bool,
+    pub(crate) hover_frame: Instant,
     /// `(id, track rect, is_seek)` — the third field selects `Seek` vs `Slider` events.
     pub(crate) dragging_slider: Option<(u32, RECT, bool)>,
     /// In-place C2 `TextInput` editor: `(id, buffer)`.

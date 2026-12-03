@@ -144,3 +144,19 @@ fn flyout_respects_ai_usage_ring_selection() {
     });
     assert_eq!(weekly_first.as_deref(), Some("7d ★"));
 }
+
+#[test]
+fn cursor_unauthenticated_flyout_uses_localized_cursor_sign_in_key() {
+    let snap = AiUsageSnapshot::default();
+    let detail = AiFullDetail::default();
+    let settings = DockSettings::default();
+    let spec = build_ai_flyout("aiusage_cursor", &snap, &detail, &settings, true);
+    let expected = loc::t("ErrorAiUsageCursorSignIn");
+    assert!(
+        spec.blocks
+            .iter()
+            .any(|b| matches!(b, FlyoutBlock::Note(text) if text == &expected)),
+        "expected localized Cursor sign-in note `{expected}`, got {:?}",
+        spec.blocks
+    );
+}

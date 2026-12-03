@@ -1408,6 +1408,52 @@ impl DcompEngine {
                             &fill,
                         );
                     }
+                    // Same thumb geometry as the flyout slider: follows the fractional fill,
+                    // inset by its radius at both ends, grown on hover (1 s tick repaints it).
+                    let width = bar.right - bar.left;
+                    let radius = crate::widgets::media_ext::island_slider_thumb_radius(
+                        if media.hovered { 1.0 } else { 0.0 },
+                    );
+                    let thumb_cx = if width <= radius * 2.0 {
+                        bar.left + width * 0.5
+                    } else {
+                        bar.left + (width * ratio).clamp(radius, width - radius)
+                    };
+                    let thumb_cy = (bar.top + bar.bottom) * 0.5;
+                    if media.can_seek || media.hovered {
+                        if media.hovered {
+                            let halo = dc.CreateSolidColorBrush(
+                                &color_rgba(accent.0, accent.1, accent.2, 0.24),
+                                None,
+                            )?;
+                            dc.FillEllipse(
+                                &D2D1_ELLIPSE {
+                                    point: Vector2 {
+                                        X: thumb_cx,
+                                        Y: thumb_cy,
+                                    },
+                                    radiusX: radius + 3.0,
+                                    radiusY: radius + 3.0,
+                                },
+                                &halo,
+                            );
+                        }
+                        let core = dc.CreateSolidColorBrush(
+                            &color_rgba(accent.0, accent.1, accent.2, 1.0),
+                            None,
+                        )?;
+                        dc.FillEllipse(
+                            &D2D1_ELLIPSE {
+                                point: Vector2 {
+                                    X: thumb_cx,
+                                    Y: thumb_cy,
+                                },
+                                radiusX: radius,
+                                radiusY: radius,
+                            },
+                            &core,
+                        );
+                    }
                 }
                 dc.SetTransform(&prev);
                 return Ok(());

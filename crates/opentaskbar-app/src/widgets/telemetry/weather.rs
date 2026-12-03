@@ -552,15 +552,26 @@ pub fn parse_weather_forecast(root: &serde_json::Value) -> Vec<WeatherDay> {
                 && let (Ok(yi), Ok(mi), Ok(di)) =
                     (y.parse::<i32>(), m.parse::<u32>(), d.parse::<u32>())
             {
+                const SHORT_DAY_KEYS: [&str; 7] = [
+                    "WidgetWeekdayShortSun",
+                    "WidgetWeekdayShortMon",
+                    "WidgetWeekdayShortTue",
+                    "WidgetWeekdayShortWed",
+                    "WidgetWeekdayShortThu",
+                    "WidgetWeekdayShortFri",
+                    "WidgetWeekdayShortSat",
+                ];
                 let wd = weekday_of(yi, mi, di) as usize;
-                SHORT_DAYS.get(wd).copied().unwrap_or(date_str).to_owned()
+                SHORT_DAY_KEYS
+                    .get(wd)
+                    .map_or_else(|| date_str.to_owned(), |key| loc::t(key))
             } else {
                 date_str.to_owned()
             };
-            let (cond, _) = forecast_describe_wmo(cds[i].as_i64().unwrap_or(0));
+            let (cond, _) = describe_wmo(cds[i].as_i64().unwrap_or(0));
             let hi = mxs[i].as_f64().unwrap_or(0.0).round() as i32;
             let lo = mns[i].as_f64().unwrap_or(0.0).round() as i32;
-            rows.push((label, cond.to_owned(), format!("{hi}° / {lo}°")));
+            rows.push((label, cond, format!("{hi}° / {lo}°")));
         }
     }
     rows.truncate(3);

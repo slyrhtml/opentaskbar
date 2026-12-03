@@ -91,6 +91,11 @@ fn check_source_rules(root: &Path, errors: &mut Vec<String>) {
         if file.file_name().is_some_and(|name| name == "build.rs") {
             continue;
         }
+        let normalized = file.to_string_lossy().replace('\\', "/");
+        let is_gpui_ui = normalized.contains("/crates/opentaskbar-app/src/ui/");
+        let is_focus_module =
+            normalized.ends_with("/crates/opentaskbar-app/src/ui/components/focus.rs");
+        let is_ui_components = normalized.contains("/crates/opentaskbar-app/src/ui/components/");
         for (index, line) in text.lines().enumerate() {
             let trimmed = line.trim();
             if trimmed.starts_with("//") {
@@ -105,6 +110,23 @@ fn check_source_rules(root: &Path, errors: &mut Vec<String>) {
             if trimmed.contains("std::env::current_dir(") || trimmed.contains("env::current_dir(") {
                 errors.push(format!(
                     "{display}:{}: use the shared paths contract, not current_dir()",
+                    index + 1
+                ));
+            }
+            if is_gpui_ui
+                && !is_focus_module
+                && (trimmed.contains(".focus(|")
+                    || trimmed.contains(".focus({")
+                    || trimmed.contains(".focus(move"))
+            {
+                errors.push(format!(
+                    "{display}:{}: use apply_focus_ring() from ui/components/focus.rs instead of raw .focus() styling",
+                    index + 1
+                ));
+            }
+            if is_ui_components && !is_focus_module && trimmed.contains("window.blur(") {
+                errors.push(format!(
+                    "{display}:{}: use FocusPolicy::FocusVisible instead of ad-hoc window.blur() focus suppression",
                     index + 1
                 ));
             }

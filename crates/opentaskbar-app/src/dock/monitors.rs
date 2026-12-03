@@ -123,7 +123,22 @@ pub fn select_anchor_for(
     hwnd: usize,
     monitor_of: impl Fn(usize) -> usize,
 ) -> (i32, i32, i32, i32) {
-    let fallback = first_valid_anchor(anchors, kind);
+    pick_anchor_for_monitor(anchors, kind, hwnd, monitor_of).1
+}
+
+/// Same selection as [`select_anchor_for`], also reporting the dock HWND that
+/// supplied the rect (0 for the first-valid fallback). Needed to attribute
+/// monitor-only Start opens to a real dock owner.
+fn pick_anchor_for_monitor(
+    anchors: &[AnchorEntry],
+    kind: FlyoutKind,
+    hwnd: usize,
+    monitor_of: impl Fn(usize) -> usize,
+) -> (usize, (i32, i32, i32, i32)) {
+    let fallback = anchors
+        .iter()
+        .find(|(_, k, rect)| *k == kind && anchor_is_valid(*rect))
+        .map_or((0, (0, 0, 0, 0)), |(owner, _, rect)| (*owner, *rect));
     if hwnd == 0 {
         return fallback;
     }
@@ -136,8 +151,21 @@ pub fn select_anchor_for(
         .find(|(dock_hwnd, k, rect)| {
             *k == kind && anchor_is_valid(*rect) && monitor_of(*dock_hwnd) == target
         })
-        .map(|(_, _, rect)| *rect)
-        .unwrap_or(fallback)
+        .map_or(fallback, |(owner, _, rect)| (*owner, *rect))
+}
+
+/// Resolves the Start dock owner when the press did not name one (the Windows
+/// key path): the dock on the monitor where the Start window opened, so a
+/// multi-monitor setup never anchors to the first-inserted dock. Falls back to
+/// the deterministic first-valid rect only when that monitor hosts no dock.
+/// Pure so the selection is unit testable.
+#[must_use]
+pub fn select_start_owner_for(
+    anchors: &[AnchorEntry],
+    flyout_hwnd: usize,
+    monitor_of: impl Fn(usize) -> usize,
+) -> (usize, (i32, i32, i32, i32)) {
+    pick_anchor_for_monitor(anchors, FlyoutKind::Start, flyout_hwnd, monitor_of)
 }
 
 /// Per-monitor variant used by the flyout callbacks: a global single anchor
@@ -183,8 +211,11 @@ pub fn select_anchor_for_owner(
     select_anchor_for(anchors, kind, flyout_hwnd, monitor_of)
 }
 
-/// Start lookup used by `on_opened` when the clicked dock is known. The owning
-/// dock's rect wins over a monitor guess from the Start window.
+/// Start lookup used by `on_opened`. When the click named a dock, that dock's
+/// rect wins. Otherwise (Windows-key open, or a press-time anchor for one of
+/// the docks) the anchor comes from the dock on the monitor where the Start
+/// window opened, falling back to the first-valid dock only when no dock sits
+/// on that monitor - never to an arbitrary monitor.
 pub fn start_button_anchor_for_dock(flyout_hwnd: usize, dock_hwnd: usize) -> (i32, i32, i32, i32) {
     let Ok(anchors) = SHELL_BUTTON_ANCHORS.lock() else {
         return (0, 0, 0, 0);
@@ -206,7 +237,14 @@ pub fn start_button_anchor_for_dock(flyout_hwnd: usize, dock_hwnd: usize) -> (i3
     // The rect captured at press wins whenever it is valid, even if the
     // registry refresh has not landed yet on the WinEvent thread.
     let (owner, clicked) = crate::platform::start_menu_state::pressed_start_anchor();
-    if owner == dock_hwnd && dock_hwnd != 0 {
+    let owner_matches = if dock_hwnd != 0 {
+        owner == dock_hwnd
+    } else {
+        // A press-time rect without a named dock must still belong to the dock
+        // this call resolved, so one monitor's button can never anchor another.
+        owner != 0 && owner == select_start_owner_for(&anchors, flyout_hwnd, monitor_of).0
+    };
+    if owner_matches {
         crate::platform::start_menu_state::choose_start_anchor(clicked, selected)
     } else {
         selected
@@ -216,6 +254,13 @@ pub fn start_button_anchor_for_dock(flyout_hwnd: usize, dock_hwnd: usize) -> (i3
 /// Back-compatible per-monitor Start lookup used by `on_opened`.
 pub fn start_button_anchor_for(hwnd: usize) -> (i32, i32, i32, i32) {
     shell_button_anchor_for(hwnd, FlyoutKind::Start)
+}
+
+/// Drops every anchor published by `destroyed`, so a dock that was destroyed
+/// (monitor hot-unplug, settings reload) cannot keep supplying a stale Start
+/// rect to a later `on_opened` selection.
+pub fn retain_dock(anchors: &mut Vec<AnchorEntry>, destroyed: usize) {
+    anchors.retain(|(owner, _, _)| *owner != destroyed);
 }
 
 pub fn publish_shell_button_anchor(hwnd: usize, kind: FlyoutKind, anchor: (i32, i32, i32, i32)) {

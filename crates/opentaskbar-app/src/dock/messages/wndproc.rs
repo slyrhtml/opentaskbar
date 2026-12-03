@@ -121,7 +121,9 @@ pub(crate) fn cancel_capture_for_dock(hwnd: HWND) {
         if GetCapture() == hwnd {
             clear_capture();
             ReleaseCapture();
-        } else if RBUTTON_CAPTURE_OWNER.with(|owner| owner.get() == hwnd as usize) {
+        } else if GetCapture().is_null()
+            || RBUTTON_CAPTURE_OWNER.with(|owner| owner.get() == hwnd as usize)
+        {
             clear_capture();
         }
     }
@@ -280,10 +282,9 @@ pub unsafe extern "system" fn wnd_proc(
             let my = hiword_i16(lparam) / state.dpi;
             if state.hit_resize_edge(mx, my).is_some() {
                 state.settings.dock_custom_width_dips = None;
-                let _ = opentaskbar_core::settings::save_to(
-                    &opentaskbar_core::settings::settings_path(),
-                    &state.settings,
-                );
+                if let Err(error) = state.save_settings_change(&settings::settings_path()) {
+                    opentaskbar_core::log::error(format!("Could not save dock width: {error}"));
+                }
                 state.sync_window_bounds();
                 state.update_visuals();
             }
@@ -320,6 +321,14 @@ pub unsafe extern "system" fn wnd_proc(
             0
         }
         WM_MOUSEACTIVATE => {
+            if crate::dock::autohide::dock_input_transparent(
+                state.target_hidden,
+                state.drag.is_some() || state.stack_drag.is_some() || state.widget_drag.is_some(),
+                state.resize_drag.is_some(),
+                state.scroll_pan.is_some(),
+            ) {
+                return MA_NOACTIVATE as isize;
+            }
             let mut pt = POINT { x: 0, y: 0 };
             unsafe {
                 GetCursorPos(&mut pt);
@@ -337,6 +346,14 @@ pub unsafe extern "system" fn wnd_proc(
             }
         }
         WM_LBUTTONDOWN => {
+            // Swallow a press queued after an Escape-cancelled drag: it must not
+            // re-arm the grab. The latch re-arms for that gesture's release only
+            // while the button is still down; a later fresh press clears it so
+            // one swallowed press can never cascade into a second.
+            if escape_click_latch_pending() {
+                clear_escape_click_latch();
+                return 0;
+            }
             let mx = loword_i16(lparam) / state.dpi;
             let my = hiword_i16(lparam) / state.dpi;
             state.handle_lbutton_down(mx, my);
@@ -350,6 +367,11 @@ pub unsafe extern "system" fn wnd_proc(
             0
         }
         WM_LBUTTONUP => {
+            if state.consume_escaped_release() {
+                state.evaluate_auto_hide();
+                state.update_visuals();
+                return 0;
+            }
             let mx = loword_i16(lparam) / state.dpi;
             let my = hiword_i16(lparam) / state.dpi;
             state.handle_lbutton_up(mx, my);
@@ -409,11 +431,22 @@ pub unsafe extern "system" fn wnd_proc(
         }
         WM_CAPTURECHANGED => {
             // Capture can be lost without a matching button-up (window teardown,
-            // another app calling SetCapture). Never keep claiming hit-tests.
+            // another app calling SetCapture). Never keep claiming hit-tests or
+            // interaction locks that would pin auto-hide open forever.
             clear_capture();
             let intentional = INTENTIONAL_CAPTURE_RELEASE.with(std::cell::Cell::get);
-            if !intentional && state.cancel_widget_or_stack_drag() {
-                state.update_visuals();
+            if !intentional {
+                let mut changed = state.cancel_widget_or_stack_drag();
+                if state.resize_drag.take().is_some() {
+                    changed = true;
+                }
+                if state.scroll_pan.take().is_some() {
+                    changed = true;
+                }
+                if changed {
+                    state.evaluate_auto_hide();
+                    state.update_visuals();
+                }
             }
             0
         }
@@ -467,6 +500,15 @@ pub unsafe extern "system" fn wnd_proc(
             state.update_visuals();
             0
         }
+        WM_APP_DOCK_ESCAPE => {
+            // Posted by the always-on Escape hook: the dock rarely owns
+            // `WM_KEYDOWN` mid-drag. Cancels a dock item gesture only; with no
+            // gesture active it does nothing (flyouts keep their keyed path).
+            if state.cancel_active_drag() {
+                state.evaluate_auto_hide();
+            }
+            0
+        }
         WM_APP_WINDOW_SNAPSHOT => {
             if state.window_snapshot_in_flight && !state.is_suspended() && state.sync_slots(true) {
                 state.update_visuals();
@@ -486,10 +528,58 @@ pub unsafe extern "system" fn wnd_proc(
             0
         }
         WM_APP_WINKEY_REVEAL => {
-            if WIN_KEY_REVEAL_GATE.load(Ordering::Relaxed) {
-                state.arm_win_key_reveal();
+            if state.is_suspended() {
+                return 0;
+            }
+            let now = Instant::now();
+            // Refresh fullscreen state immediately before monitor scoping so a
+            // newly launched fullscreen app is never missed by the 1 s throttle.
+            state.refresh_fullscreen_state_now(now);
+            if WIN_KEY_REVEAL_GATE.load(Ordering::Relaxed)
+                && !crate::platform::start_menu_state::closed_recently(now)
+            {
+                // Multi-monitor scoping: prefer the monitor snapshotted on Win
+                // *keydown* (in `wparam`, before Shell/Start steals foreground),
+                // falling back to the live foreground/cursor monitor if `0`.
+                let target_monitor = if wparam != 0 {
+                    wparam
+                } else {
+                    foreground_monitor_or_cursor_fallback()
+                };
+                if crate::dock::autohide::should_arm_win_key_reveal_on_monitor(
+                    state.fullscreen_on_own_monitor,
+                    target_monitor,
+                    state.monitor.handle,
+                ) {
+                    state.arm_win_key_reveal();
+                }
             }
             state.evaluate_auto_hide();
+            if !state.target_hidden {
+                // Re-assert top-of-topmost Z-order so a dock revealed from
+                // `SW_HIDE` over a fullscreen app or Start does not stay buried.
+                state.raise_dock_topmost();
+            }
+            0
+        }
+        WM_APP_START_MENU_STATE => {
+            if state.is_suspended() {
+                return 0;
+            }
+            // Posted by `notify_start_menu_state_changed` from the Start-menu
+            // WinEvent hook: wakes hidden docks instantly on Start open/close.
+            let open = wparam != 0;
+            if !open {
+                // Dismissing Start (clicking the fullscreen app, tapping Win
+                // again) ends the hold immediately, while a fresh Win tap with
+                // Start closed still gets the full grace window.
+                state.win_key_reveal_until = None;
+            }
+            state.evaluate_auto_hide();
+            if open && !state.target_hidden {
+                // Promote to top-of-topmost right after Start finishes uncloaking.
+                state.raise_dock_topmost();
+            }
             0
         }
         WM_APP_EDGE_REVEAL => {
@@ -599,6 +689,12 @@ pub unsafe extern "system" fn wnd_proc(
             state.handle_key_down(wparam as u16);
             0
         }
+        windows_sys::Win32::UI::WindowsAndMessaging::WM_DISPLAYCHANGE
+        | windows_sys::Win32::UI::WindowsAndMessaging::WM_DPICHANGED => {
+            state.cancel_genie(true);
+            // SAFETY: forward the original, unchanged window message to default processing.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_POWERBROADCAST => {
             if wparam as u32 == PBT_POWERSETTINGCHANGE && lparam != 0 {
                 let setting = unsafe { &*(lparam as *const POWERBROADCAST_SETTING) };
@@ -643,6 +739,10 @@ pub unsafe extern "system" fn wnd_proc(
                 state.resync_foreground_after_session();
                 state.update_suspension_state(false, state.display_off);
             }
+            0
+        }
+        WM_TIMER if wparam == super::super::genie::TIMER => {
+            state.tick_genie();
             0
         }
         WM_TIMER if wparam == TIMER_HOTKEY_CAPTURE => {
@@ -876,6 +976,32 @@ pub unsafe extern "system" fn wnd_proc(
             }
             0
         }
+        WM_TIMER if wparam == TIMER_WINDOW_CREATION => {
+            // One-shot: Windows does not repeat it, but kill it explicitly so a
+            // re-armed chain always starts from a clean state.
+            unsafe {
+                let _ = KillTimer(hwnd, TIMER_WINDOW_CREATION);
+            }
+            if state.is_suspended() {
+                state.stop_window_creation_follow_up();
+                return 0;
+            }
+            // Bypass the poll throttle for this event-driven scan. If another
+            // scan is still in flight the dirty flag replays this one.
+            if state.any_drag_active() {
+                // A drag freezes snapshots; re-arm this step instead of consuming
+                // the chain empty. The dirty flag survives for the later scan.
+                state.window_snapshot_dirty = true;
+                state.defer_window_creation_follow_up();
+            } else {
+                state.window_snapshot_dirty = true;
+                if state.sync_slots(true) {
+                    state.update_visuals();
+                }
+                state.advance_window_creation_follow_up();
+            }
+            0
+        }
         WM_TIMER if wparam == TIMER_WINDOW_CLOSE => {
             if state.is_suspended() {
                 return 0;
@@ -896,9 +1022,11 @@ pub unsafe extern "system" fn wnd_proc(
             0
         }
         WM_DESTROY => {
+            state.cancel_genie(false);
             crate::ui::flyout::dismiss_active_flyout();
             if !state.is_secondary {
                 sync_keyboard_hook(false);
+                sync_escape_hook(false);
             }
             unsafe {
                 KillTimer(hwnd, TIMER_POLL);
@@ -914,6 +1042,7 @@ pub unsafe extern "system" fn wnd_proc(
                 KillTimer(hwnd, TIMER_HIDE_DELAY);
                 KillTimer(hwnd, TIMER_HOTKEY_CAPTURE);
                 KillTimer(hwnd, TIMER_DRAG_MERGE);
+                KillTimer(hwnd, TIMER_WINDOW_CREATION);
                 WTSUnRegisterSessionNotification(hwnd);
                 if state.power_notify != 0 {
                     let _ = UnregisterPowerSettingNotification(state.power_notify);
@@ -923,6 +1052,9 @@ pub unsafe extern "system" fn wnd_proc(
                     let _ = DeregisterShellHookWindow(hwnd);
                     state.shell_hook_registered = false;
                 }
+            }
+            if let Ok(mut anchors) = SHELL_BUTTON_ANCHORS.lock() {
+                retain_dock(&mut anchors, state.hwnd);
             }
             state.window_close_timer_ms = None;
             state.window_close_fast_until = None;
@@ -989,7 +1121,11 @@ impl DockState {
         // Shell buttons have no app slot; anchor the menu to the clicked cell
         // instead of falling back to GetCursorPos with a whole-pill rect.
         if let Some(shell) = self.hit_shell_button(mx, my) {
-            let anchor = self.live_shell_button_screen_anchor(shell);
+            // Republish first so a resize whose bounds were unchanged cannot
+            // leave a stale registry rect behind; the menu then tracks the
+            // button's current painted cell.
+            self.refresh_shell_button_anchors();
+            let anchor = self.shell_button_screen_anchor(shell);
             return Some(crate::ui::menu::MenuAnchor {
                 visible_rect: windows::Win32::Foundation::RECT {
                     left: anchor.0,
@@ -1143,10 +1279,7 @@ impl DockState {
                         settings::canonical_widget_setting_id(wid),
                         opentaskbar_core::settings::DYNAMIC_ISLAND_ALL_DISPLAYS.to_owned(),
                     );
-                    if let Err(error) = opentaskbar_core::settings::save_to(
-                        &opentaskbar_core::settings::settings_path(),
-                        &self.settings,
-                    ) {
+                    if let Err(error) = self.save_settings_change(&settings::settings_path()) {
                         opentaskbar_core::log::error(format!(
                             "Could not place widget {wid} on Dynamic Island: {error}"
                         ));
@@ -1173,10 +1306,7 @@ impl DockState {
                         self.settings
                             .dynamic_island_placements
                             .insert(settings::canonical_widget_setting_id(wid), device);
-                        if let Err(error) = opentaskbar_core::settings::save_to(
-                            &opentaskbar_core::settings::settings_path(),
-                            &self.settings,
-                        ) {
+                        if let Err(error) = self.save_settings_change(&settings::settings_path()) {
                             opentaskbar_core::log::error(format!(
                                 "Could not place widget {wid} on display: {error}"
                             ));
@@ -1199,10 +1329,11 @@ impl DockState {
                     self.settings
                         .dynamic_island_placements
                         .retain(|k, _| !opentaskbar_core::dynamic_island::same_widget_id(k, wid));
-                    let _ = opentaskbar_core::settings::save_to(
-                        &opentaskbar_core::settings::settings_path(),
-                        &self.settings,
-                    );
+                    if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                        opentaskbar_core::log::error(format!(
+                            "Could not move widget {wid} to the taskbar: {error}"
+                        ));
+                    }
                     self.reload_settings_live();
                 }
                 WidgetContextAction::MoveEarlier | WidgetContextAction::MoveLater => {
@@ -1225,10 +1356,7 @@ impl DockState {
                 }
                 WidgetContextAction::Remove => {
                     self.settings.set_widget_enabled(wid, false);
-                    if let Err(error) = opentaskbar_core::settings::save_to(
-                        &opentaskbar_core::settings::settings_path(),
-                        &self.settings,
-                    ) {
+                    if let Err(error) = self.save_settings_change(&settings::settings_path()) {
                         opentaskbar_core::log::error(format!(
                             "Could not remove widget {wid}: {error}"
                         ));
@@ -1243,10 +1371,13 @@ impl DockState {
                     {
                         match outcome {
                             widgets::DirectClickOutcome::SettingsChanged => {
-                                let _ = opentaskbar_core::settings::save_to(
-                                    &opentaskbar_core::settings::settings_path(),
-                                    &self.settings,
-                                );
+                                if let Err(error) =
+                                    self.save_settings_change(&settings::settings_path())
+                                {
+                                    opentaskbar_core::log::error(format!(
+                                        "Could not save widget {wid} settings: {error}"
+                                    ));
+                                }
                                 self.reload_settings_live();
                             }
                             widgets::DirectClickOutcome::Handled
@@ -1369,7 +1500,11 @@ impl DockState {
                         } else {
                             group.executable_paths.push(slot.launch_path.clone());
                         }
-                        let _ = settings::save_to(&settings::settings_path(), &self.settings);
+                        if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                            opentaskbar_core::log::error(format!(
+                                "Could not save app group membership: {error}"
+                            ));
+                        }
                         self.reload_settings_live();
                     }
                 }
@@ -1409,7 +1544,11 @@ impl DockState {
                                 },
                             );
                         }
-                        let _ = settings::save_to(&settings::settings_path(), &self.settings);
+                        if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                            opentaskbar_core::log::error(format!(
+                                "Could not save app group: {error}"
+                            ));
+                        }
                         self.reload_settings_live();
                     }
                 }
@@ -1459,7 +1598,11 @@ impl DockState {
                 if let Some(profile) = self.settings.profiles.get(idx) {
                     let mut next = self.settings.clone();
                     apply_dock_profile(&mut next, profile);
-                    if settings::save_to(&settings::settings_path(), &next).is_ok() {
+                    self.settings.clone_from(&next);
+                    if self
+                        .save_settings_change(&settings::settings_path())
+                        .is_ok()
+                    {
                         // Reload against the previous settings so monitor geometry changes
                         // can request a dock rebuild. Notify the other docks asynchronously.
                         self.reload_settings_live();
@@ -1483,7 +1626,11 @@ impl DockState {
                         .retain(|p| !p.name.eq_ignore_ascii_case(&name));
                     self.settings.profiles.push(snap);
                     self.settings.active_profile = Some(name);
-                    let _ = settings::save_to(&settings::settings_path(), &self.settings);
+                    if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                        opentaskbar_core::log::error(format!(
+                            "Could not save new profile: {error}"
+                        ));
+                    }
                     self.reload_settings_live();
                 }
             }
@@ -1499,7 +1646,13 @@ impl DockState {
                             .any(|x| x.eq_ignore_ascii_case(&p))
                         {
                             self.settings.stack_folders.push(p);
-                            let _ = settings::save_to(&settings::settings_path(), &self.settings);
+                            if let Err(error) =
+                                self.save_settings_change(&settings::settings_path())
+                            {
+                                opentaskbar_core::log::error(format!(
+                                    "Could not save folder stack: {error}"
+                                ));
+                            }
                             self.reload_settings_live();
                         }
                     }
@@ -1509,16 +1662,19 @@ impl DockState {
             ContextAction::RemoveStack(idx) => {
                 if idx < self.settings.stack_folders.len() {
                     self.settings.stack_folders.remove(idx);
-                    let _ = settings::save_to(&settings::settings_path(), &self.settings);
+                    if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                        opentaskbar_core::log::error(format!(
+                            "Could not remove folder stack: {error}"
+                        ));
+                    }
                     self.reload_settings_live();
                 }
             }
             ContextAction::ToggleFocusMode => {
                 self.settings.focus_mode = !self.settings.focus_mode;
-                let _ = opentaskbar_core::settings::save_to(
-                    &opentaskbar_core::settings::settings_path(),
-                    &self.settings,
-                );
+                if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                    opentaskbar_core::log::error(format!("Could not save focus mode: {error}"));
+                }
                 self.reload_settings_live();
             }
             ContextAction::Settings => settings_ui::spawn_settings_window(),
@@ -1651,7 +1807,7 @@ impl DockState {
         self.update_visuals();
         // Keyboard activation of a secondary dock slot uses the same picker path.
         let picker_opened = self.show_picker_for_windows(&slot_windows, &launch_path);
-        if !picker_opened && !tracker::activate_or_toggle_verified(&identities) {
+        if !picker_opened && !self.activate_dock_windows(idx, &identities) {
             pins::launch_app(launch_path, hwnds.first().copied(), false);
         }
     }
@@ -1741,11 +1897,13 @@ impl DockState {
                     self.set_target_hidden(false);
                 }
                 self.evaluate_auto_hide();
+                if !self.target_hidden {
+                    self.raise_dock_topmost();
+                }
             }
             VK_ESCAPE => {
-                if self.cancel_widget_or_stack_drag() {
-                    release_capture(CAP_LEFT);
-                    self.update_visuals();
+                if self.cancel_active_drag() {
+                    self.evaluate_auto_hide();
                     return;
                 }
                 let mut closed_transient =

@@ -105,7 +105,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
     let (version, channel) = crate::version::parse_tag(&tag).ok_or("invalid release tag")?;
     let requested_commit = crate::option(args, "commit");
     if crate::flag(args, "dry-run") {
-        println!("Package x64 and x86 executables and available MSI transforms for {tag}");
+        println!("Package x64 and x86 executables, multilingual MSIs and Store MSIX for {tag}");
         return Ok(());
     }
     crate::locale::run().map_err(|errors| errors.join("\n"))?;
@@ -129,7 +129,6 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         fs::copy(&payload, output.join(name)).map_err(|error| error.to_string())?;
     }
     let mut assets = Vec::new();
-    let cultures = super::installer::cultures(&root)?;
     for arch in ["x64", "x86"] {
         let source = output.join(format!("OpenTaskbar-{arch}.exe"));
         let base = format!("OpenTaskbar-{tag}-win-{arch}");
@@ -146,34 +145,12 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
         )?;
         assets.push(asset(&exe, arch, "rust-executable")?);
         assets.push(asset(&zip, arch, "rust-archive")?);
-        let msi_dir = root.join("artifacts/msi-rust");
-        if msi_dir.is_dir() {
-            let mut paths = fs::read_dir(&msi_dir)
-                .map_err(|e| e.to_string())?
-                .map(|entry| entry.map(|entry| entry.path()))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| e.to_string())?;
-            paths.sort();
-            for path in paths {
-                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                    continue;
-                };
-                let kind = if name == format!("{base}.msi") {
-                    "rust-installer"
-                } else if cultures
-                    .iter()
-                    .filter(|culture| culture.as_str() != "en-US")
-                    .any(|culture| name == format!("{base}-{culture}.mst"))
-                {
-                    "rust-installer-transform"
-                } else {
-                    continue;
-                };
-                super::provenance::check(&root, &path, &commit, &tag, Some(&source))?;
-                let destination = output.join(name);
-                fs::copy(&path, &destination).map_err(|e| e.to_string())?;
-                assets.push(asset(&destination, arch, kind)?);
-            }
+        let msi = root.join("artifacts/msi-rust").join(format!("{base}.msi"));
+        if msi.is_file() {
+            super::provenance::check(&root, &msi, &commit, &tag, Some(&source))?;
+            let destination = output.join(format!("{base}.msi"));
+            fs::copy(&msi, &destination).map_err(|e| e.to_string())?;
+            assets.push(asset(&destination, arch, "rust-installer")?);
         }
     }
     // Include Store packages when produced by the same local pipeline.
@@ -188,14 +165,13 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
             assets.push(asset(&destination, arch, "rust-msix")?);
         }
     }
-    // A full release must contain exactly one MSI and 13 transforms per architecture.
+    // A full release must contain one portable EXE, ZIP, multilingual MSI and MSIX per arch.
     if crate::flag(args, "complete") {
         for arch in ["x64", "x86"] {
             for (kind, expected) in [
                 ("rust-executable", 1),
                 ("rust-archive", 1),
                 ("rust-installer", 1),
-                ("rust-installer-transform", 13),
                 ("rust-msix", 1),
             ] {
                 let count = assets
@@ -248,7 +224,7 @@ pub(super) fn package(args: &[String]) -> Result<(), String> {
             "folderSelection": "WixUI_InstallDir Destination Folder with Browse",
             "defaultDirectory": "%LOCALAPPDATA%\\Programs\\OpenTaskbar",
             "startMenu": "Start Menu and desktop shortcuts; removable from Settings > Apps",
-            "localization": "en-US MSI plus 13 language transforms (.mst)",
+            "localization": "en-US MSI with 13 embedded language transforms (_Storages)",
             "upgrade": "AllowSameVersionUpgrades: newer dev/stable builds replace older ones"
         });
         manifest["verification"]["msi"] =
@@ -348,17 +324,10 @@ pub(super) fn verify_command(args: &[String]) -> Result<(), String> {
         let tag = manifest["tag"].as_str().ok_or("missing manifest tag")?;
         let (version, _) = crate::version::parse_tag(tag).ok_or("invalid manifest tag")?;
         let mut expected = std::collections::BTreeSet::new();
-        let cultures = super::installer::cultures(&crate::repo_root())?;
         for arch in ["x64", "x86"] {
             let base = format!("OpenTaskbar-{tag}-win-{arch}");
             for ext in ["exe", "zip", "msi"] {
                 expected.insert(format!("{base}.{ext}"));
-            }
-            for culture in cultures
-                .iter()
-                .filter(|culture| culture.as_str() != "en-US")
-            {
-                expected.insert(format!("{base}-{culture}.mst"));
             }
             expected.insert(format!("OpenTaskbar_{version}.0_{arch}.msix"));
         }

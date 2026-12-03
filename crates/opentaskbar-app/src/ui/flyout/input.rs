@@ -94,6 +94,70 @@ impl Drop for FlyoutDispatchGuard {
 }
 
 impl FlyoutState<'_> {
+    /// Resting thumb radius used for hit-testing (see `thumb_geometry`).
+    fn slider_hit_radius_px(&self) -> f32 {
+        hover_radius_px(self.dpi)
+    }
+
+    /// Pointer x → slider ratio using the same thumb inset as the painter.
+    fn slider_ratio(&self, x: i32, rect: RECT) -> f32 {
+        let width = (rect.right - rect.left).max(1) as f32;
+        slider_ratio_at((x - rect.left) as f32, width, self.slider_hit_radius_px())
+    }
+
+    /// Steps animated hover intensities for every slider target one frame and returns whether
+    /// any value is still settling. Advancing here (not in `paint`) keeps the timer ownership
+    /// explicit; `paint` interpolates from the last committed value.
+    pub(crate) fn step_hover_animation(&mut self) -> bool {
+        let now = Instant::now();
+        let ms = if FLYOUT_ANIMATIONS_ENABLED.load(Ordering::Relaxed) {
+            design::tokens::MotionTokens::HOVER_MS
+        } else {
+            0
+        };
+        let elapsed_ms = now
+            .saturating_duration_since(self.hover_frame)
+            .as_secs_f32()
+            * 1000.0;
+        self.hover_frame = now;
+        // Prune ids that are no longer slider targets (spec changed, row scrolled away).
+        let mut slider_ids: Vec<u32> = Vec::new();
+        for target in &self.targets {
+            if target.is_slider && !slider_ids.contains(&target.id) {
+                slider_ids.push(target.id);
+            }
+        }
+        self.hover_t.retain(|id, _| slider_ids.contains(id));
+        let dragging = self.dragging_slider;
+        let mut settling = false;
+        for id in slider_ids {
+            let hot = self.hovered_id == Some(id) || dragging.is_some_and(|(sid, _, _)| sid == id);
+            let current = self.hover_t.get(&id).copied().unwrap_or(0.0);
+            let next = hover_progress(hot, current, elapsed_ms, ms);
+            let done = if hot { next >= 1.0 } else { next <= 0.0 };
+            if !done {
+                settling = true;
+                self.hover_t.insert(id, next);
+            } else {
+                self.hover_t.remove(&id);
+            }
+        }
+        settling
+    }
+
+    /// Keeps the animation timer running while hover intensities settle. The timer interval
+    /// reuses the flyout animation cadence and is stopped once everything is at rest, so an
+    /// idle flyout does not render continuously.
+    pub(crate) fn sync_hover_animation(&mut self) {
+        if !self.hover_anim && !self.closing {
+            self.hover_frame = Instant::now();
+            self.hover_anim = true;
+            unsafe {
+                SetTimer(self.hwnd, TIMER_ANIM, flyout_anim_interval_ms(), None);
+            }
+        }
+    }
+
     pub(crate) fn apply_live_spec(&mut self, next: FlyoutSpec) {
         if let Some((editing, _)) = &self.editing {
             for block in &next.blocks {
@@ -323,6 +387,11 @@ impl FlyoutState<'_> {
         if self.closing {
             return;
         }
+        // Commit the hovered slider's intensity so the close animation paints it
+        // at rest instead of frozen mid-transition (the hover loop reuses TIMER_ANIM,
+        // which a close keeps alive and the producer below clears for that reason).
+        self.hover_anim = false;
+        self.hover_t.clear();
         self.close_from = self.opacity;
         self.closing = true;
         self.sync_dismiss_timer();
@@ -350,6 +419,10 @@ impl FlyoutState<'_> {
         }
         self.animating = true;
         self.anim_start = Instant::now();
+        // The hover loop is folded into this timer, so any hover value still
+        // settling would otherwise never reach its resting intensity.
+        self.hover_anim = false;
+        self.hover_t.clear();
         unsafe {
             if SetTimer(self.hwnd, TIMER_ANIM, flyout_anim_interval_ms(), None) == 0 {
                 self.animating = false;
@@ -536,8 +609,7 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                 glass.set_pointer(x as f32, y as f32);
             }
             if let Some((sid, rect, seek)) = state.dragging_slider {
-                let w = (rect.right - rect.left).max(1) as f32;
-                let ratio = ((x - rect.left) as f32 / w).clamp(0.0, 1.0);
+                let ratio = state.slider_ratio(x, rect);
                 let event = if seek {
                     LiveEvent::Seek { id: sid, ratio }
                 } else {
@@ -547,11 +619,25 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                 return 0;
             }
             let hit = state.hit_at(x, y).map(|target| target.id);
+            let was_slider_hover = state
+                .hovered_id
+                .is_some_and(|id| state.targets.iter().any(|t| t.id == id && t.is_slider));
+            let is_slider_hover = state
+                .targets
+                .iter()
+                .any(|t| Some(t.id) == hit && t.is_slider);
             if hit != state.hovered_id {
                 state.hovered_id = hit;
                 unsafe {
                     InvalidateRect(hwnd, std::ptr::null(), 0);
                 }
+            } else if is_slider_hover {
+                unsafe {
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+            }
+            if was_slider_hover || is_slider_hover {
+                state.sync_hover_animation();
             }
             0
         }
@@ -561,6 +647,7 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                 glass.clear_pointer();
             }
             if state.dragging_slider.is_none() && state.hovered_id.take().is_some() {
+                state.sync_hover_animation();
                 unsafe {
                     InvalidateRect(hwnd, std::ptr::null(), 0);
                 }
@@ -586,7 +673,17 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             0
         }
         WM_TIMER if wparam == TIMER_ANIM => {
-            state.step_animation();
+            if state.animating {
+                state.step_animation();
+            }
+            if state.hover_anim && !state.step_hover_animation() {
+                state.hover_anim = false;
+                if !state.animating {
+                    unsafe {
+                        KillTimer(hwnd, TIMER_ANIM);
+                    }
+                }
+            }
             0
         }
         WM_TIMER if wparam == TIMER_LIVE => {
@@ -693,10 +790,10 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                         }
                         state.dragging_slider = Some((target.id, target.rect, target.is_seek));
                         state.sync_dismiss_timer();
-                        let w = (target.rect.right - target.rect.left).max(1) as f32;
-                        let ratio = ((x - target.rect.left) as f32 / w).clamp(0.0, 1.0);
+                        state.sync_hover_animation();
+                        let ratio = state.slider_ratio(x, target.rect);
                         let event = if target.is_seek {
-                            LiveEvent::Seek {
+                            LiveEvent::SeekStart {
                                 id: target.id,
                                 ratio,
                             }
@@ -717,16 +814,31 @@ pub unsafe extern "system" fn flyout_wnd_proc(
             0
         }
         windows_sys::Win32::UI::WindowsAndMessaging::WM_CAPTURECHANGED => {
-            if state.dragging_slider.take().is_some() {
+            if let Some((id, _, is_seek)) = state.dragging_slider.take() {
                 state.sync_dismiss_timer();
+                state.sync_hover_animation();
+                if is_seek {
+                    // Capture lost without a matching LBUTTONUP: keep the last pointer
+                    // position the widget already owns instead of inventing a new one.
+                    state.dispatch_live(LiveEvent::SeekEnd { id, ratio: None });
+                }
             }
             0
         }
         WM_LBUTTONUP => {
-            if state.dragging_slider.take().is_some() {
+            if let Some((id, rect, is_seek)) = state.dragging_slider.take() {
+                let x = (lparam as u32 & 0xffff) as i16 as i32;
+                let ratio = state.slider_ratio(x, rect);
                 state.sync_dismiss_timer();
+                state.sync_hover_animation();
                 unsafe {
                     let _ = ReleaseCapture();
+                }
+                if is_seek {
+                    state.dispatch_live(LiveEvent::SeekEnd {
+                        id,
+                        ratio: Some(ratio),
+                    });
                 }
                 return 0;
             }
@@ -828,11 +940,12 @@ pub unsafe extern "system" fn flyout_wnd_proc(
                             state.begin_close();
                         }
                         Some(KeyboardTargetAction::Adjust { id, ratio, seek }) => {
-                            state.dispatch_live(if seek {
-                                LiveEvent::Seek { id, ratio }
+                            if seek {
+                                // Each key press is a complete seek (no held drag state).
+                                state.dispatch_live(LiveEvent::Seek { id, ratio });
                             } else {
-                                LiveEvent::Slider { id, ratio }
-                            });
+                                state.dispatch_live(LiveEvent::Slider { id, ratio });
+                            }
                         }
                         None => {}
                     }

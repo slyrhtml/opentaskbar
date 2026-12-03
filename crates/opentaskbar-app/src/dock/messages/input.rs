@@ -612,10 +612,11 @@ impl DockState {
                 }
             }
         } else if shell == ShellButton::Start {
-            // Capture the *live* Start button rect (magnified cell under the
-            // pointer), not the resting whole-window rect. `on_opened` resolves
-            // this anchor through the dock that was clicked.
-            let anchor = self.live_shell_button_screen_anchor(ShellButton::Start);
+            // Capture the *resting* Start button rect - the same cell that is
+            // painted and that `refresh_shell_button_anchors` publishes, never a
+            // magnified/pressed one - so the menu cannot shift by the hover scale
+            // or pill-width delta. `on_opened` resolves it through the clicked dock.
+            let anchor = self.shell_button_screen_anchor(ShellButton::Start);
             start_menu_state::note_press_with_owner(now, self.hwnd, anchor);
             let was_open = start_menu_state::is_open()
                 || start_menu_state::was_open_at_press(now)
@@ -639,6 +640,8 @@ impl DockState {
     }
 
     pub(crate) fn handle_lbutton_down(&mut self, mx: f32, my: f32) {
+        // A fresh press edge ends any pending Escape release swallow.
+        clear_escape_click_latch();
         self.hide_preview_now();
         // Remember the real app under the flyout before any modal takes focus.
         let foreground = unsafe { GetForegroundWindow() } as usize;
@@ -827,8 +830,9 @@ impl DockState {
             return;
         }
         // `handle_lbutton_up` refreshes resting anchors before reaching
-        // here; republish the rect captured at press so the flyout targets
-        // the clicked (possibly magnified) button, not a whole-window rect.
+        // here; republishing the press-time rect keeps them idempotent (both
+        // come from the resting layout) and never lets a stale registry entry
+        // win if the refresh was skipped.
         let (owner, clicked) = start_menu_state::pressed_start_anchor();
         if owner == self.hwnd && clicked.2 > clicked.0 && clicked.3 > clicked.1 {
             publish_shell_button_anchor(self.hwnd, FlyoutKind::Start, clicked);
@@ -859,10 +863,9 @@ impl DockState {
             || self.pressed_idx.is_some();
         if self.resize_drag.take().is_some() {
             release_capture(CAP_LEFT);
-            let _ = opentaskbar_core::settings::save_to(
-                &opentaskbar_core::settings::settings_path(),
-                &self.settings,
-            );
+            if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                opentaskbar_core::log::error(format!("Could not save dock size: {error}"));
+            }
             // Snap quantized SpatialGlass surfaces to the final resized pill width.
             self.update_visuals();
             return;
@@ -1065,10 +1068,11 @@ impl DockState {
                         .handle_direct_click(wid, rel_x, width, &mut self.settings);
                 match outcome {
                     widgets::DirectClickOutcome::SettingsChanged => {
-                        let _ = opentaskbar_core::settings::save_to(
-                            &opentaskbar_core::settings::settings_path(),
-                            &self.settings,
-                        );
+                        if let Err(error) = self.save_settings_change(&settings::settings_path()) {
+                            opentaskbar_core::log::error(format!(
+                                "Could not save widget settings: {error}"
+                            ));
+                        }
                         self.reload_settings_live();
                     }
                     widgets::DirectClickOutcome::Handled => {
@@ -1082,10 +1086,13 @@ impl DockState {
                         crate::ui::flyout::set_next_hover_anchor(None);
                         let changed = self.open_widget_flyout_at(wid, *rc);
                         if changed {
-                            let _ = opentaskbar_core::settings::save_to(
-                                &opentaskbar_core::settings::settings_path(),
-                                &self.settings,
-                            );
+                            if let Err(error) =
+                                self.save_settings_change(&settings::settings_path())
+                            {
+                                opentaskbar_core::log::error(format!(
+                                    "Could not save widget settings: {error}"
+                                ));
+                            }
                             self.reload_settings_live();
                         } else {
                             self.refresh_widgets_throttled();
@@ -1159,7 +1166,7 @@ impl DockState {
             if picker_opened {
                 self.reassert_taskbar_hidden_after_modal();
             }
-            if !picker_opened && (shift || !tracker::activate_or_toggle_verified(&identities)) {
+            if !picker_opened && (shift || !self.activate_dock_windows(idx, &identities)) {
                 pins::launch_app(launch_path, hwnds.first().copied(), ctrl && shift);
             }
         } else {
@@ -1285,6 +1292,83 @@ impl DockState {
             self.cancel_content_order_drag();
         }
         cancelled
+    }
+
+    /// True when any dock item gesture is active or merely armed by a press.
+    pub(crate) fn any_drag_active(&self) -> bool {
+        self.drag.is_some()
+            || self.widget_drag.is_some()
+            || self.stack_drag.is_some()
+            || self.content_order_drag.is_some()
+            || self.resize_drag.is_some()
+    }
+
+    /// Marks the follow-up release of an Escape-cancelled gesture to be swallowed.
+    /// Kept until that release so a `WM_LBUTTONDOWN` queued *after* the cancel is
+    /// swallowed too instead of re-arming a drag.
+    fn latch_escape_release(&self) {
+        let left_down = unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON)) } < 0;
+        ESCAPE_DRAG_CANCELLED.with(|flag| flag.set(left_down));
+        ESCAPE_CLICK_LATCH.with(|latch| latch.set(true));
+        LAST_ESCAPE_CANCEL_AT.with(|slot| slot.set(Some(Instant::now())));
+    }
+
+    /// Single central cancel for Escape: ends every dock item gesture without
+    /// committing order, preview or resize, restores the pre-drag visuals,
+    /// releases capture and reconciles hover/auto-hide. The pressed fields are
+    /// cleared so the release cannot activate the item that was grabbed.
+    pub(crate) fn cancel_active_drag(&mut self) -> bool {
+        if !escape_cancels_drag(self.any_drag_active()) {
+            return false;
+        }
+        let _ = self.cancel_widget_or_stack_drag();
+        self.stack_drag = None;
+        self.pressed_stack = None;
+        self.drag = None;
+        self.pressed_idx = None;
+        self.drag_hover_started = None;
+        unsafe {
+            let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_HOVER);
+            let _ = KillTimer(self.hwnd as HWND, TIMER_DRAG_MERGE);
+        }
+        // Resize cancel restores nothing persisted: the size is only saved by the
+        // matching release, which the latch below swallows.
+        self.resize_drag = None;
+        self.cancel_content_order_drag();
+        self.pressed_shell = None;
+        self.pressed_scroll = None;
+        self.pressed_tray = false;
+        self.pressed_tray_pin = None;
+        self.pressed_bin = false;
+        self.pressed_widget = None;
+        self.pressed_shell_start_was_open = false;
+        self.pressed_shell_search_was_open = false;
+        self.latch_escape_release();
+        release_capture(CAP_LEFT);
+        self.ensure_animation();
+        self.update_visuals();
+        self.reconcile_pointer_after_interaction();
+        true
+    }
+
+    /// Handles the release that may follow an Escape cancel. Returns `true` when
+    /// the release was actually swallowed (nothing may launch or open). The
+    /// latch is cleared here so it can never eat a later real click.
+    pub(crate) fn consume_escaped_release(&mut self) -> bool {
+        let (swallowed, _) =
+            swallow_escaped_left_release(LAST_ESCAPE_CANCEL_AT.with(std::cell::Cell::get));
+        if !swallowed {
+            return false;
+        }
+        self.pressed_idx = None;
+        self.pressed_shell = None;
+        self.pressed_stack = None;
+        self.pressed_scroll = None;
+        self.pressed_tray = false;
+        self.pressed_tray_pin = None;
+        self.pressed_bin = false;
+        self.pressed_widget = None;
+        true
     }
 
     /// Applies one volume wheel step and repaints `%`, speaker glyph and tooltip
@@ -1497,5 +1581,78 @@ mod drag_reorder_tests {
             windows_sys::Win32::UI::WindowsAndMessaging::WM_CAPTURECHANGED,
             0x0215
         );
+    }
+
+    #[test]
+    fn escape_release_latch_rearms_only_inside_the_same_key_burst() {
+        use super::super::hooks::escape_click_latch_rearmed;
+        use std::time::Duration;
+        // Immediate release while Escape is still held (auto-repeat): keep swallowing.
+        assert!(escape_click_latch_rearmed(
+            Duration::from_millis(10),
+            true,
+            true
+        ));
+        // Escape held but the button already released: no release is coming, so
+        // the latch must disarm instead of eating a later real click.
+        assert!(!escape_click_latch_rearmed(
+            Duration::from_millis(10),
+            true,
+            false
+        ));
+        // Escape already released: the next click is a normal gesture.
+        assert!(!escape_click_latch_rearmed(
+            Duration::from_millis(10),
+            false,
+            true
+        ));
+        // Stale cancel can never re-arm even if both keys look held.
+        assert!(!escape_click_latch_rearmed(
+            Duration::from_millis(300),
+            true,
+            true
+        ));
+    }
+
+    #[test]
+    fn central_cancel_clears_every_gesture_field_without_persisting() {
+        let cancel = include_str!("input.rs")
+            .split("pub(crate) fn cancel_active_drag")
+            .nth(1)
+            .expect("central cancel exists")
+            .split("pub(crate) fn consume_escaped_release")
+            .next()
+            .expect("cancel body")
+            .split("mod tests")
+            .next()
+            .expect("cancel body only");
+        for field in [
+            "self.drag = None;",
+            "self.pressed_idx = None;",
+            "self.stack_drag = None;",
+            // Widget/folder-stack drags are cleared by the reused cancel helper.
+            "self.cancel_widget_or_stack_drag()",
+            "self.resize_drag = None;",
+            "self.cancel_content_order_drag();",
+            "self.pressed_widget = None;",
+            "TIMER_DRAG_HOVER",
+            "TIMER_DRAG_MERGE",
+            "release_capture(CAP_LEFT)",
+            "self.reconcile_pointer_after_interaction();",
+        ] {
+            assert!(cancel.contains(field), "cancel must clear `{field}`");
+        }
+        // Cancelling never commits order, pins or resize settings.
+        for forbidden in [
+            "finish_content_order_drag",
+            "finish_drag",
+            "persist_pin_order",
+            "save_to",
+        ] {
+            assert!(
+                !cancel.contains(forbidden),
+                "cancel must not call `{forbidden}`"
+            );
+        }
     }
 }

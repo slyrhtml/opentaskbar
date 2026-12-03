@@ -99,6 +99,14 @@ pub fn bluetooth_kind_override_label(current: Option<BluetoothDeviceKind>) -> St
     }
 }
 
+/// Localized display label for a resolved Bluetooth device kind.
+pub fn bluetooth_kind_label(kind: BluetoothDeviceKind) -> String {
+    match kind {
+        BluetoothDeviceKind::Generic => loc::t("WidgetDetailDevice"),
+        other => bluetooth_kind_override_label(Some(other)),
+    }
+}
+
 /// Parses `settings.extra["WirelessBatteryKindOverrides"]` in either JSON object form
 /// (`{ "<id_or_name>": "mouse" | "headset" }`) or semicolon-separated string form
 /// (`"name=mouse;name2=headset"`). Keys are normalized to lowercase for matching.
@@ -616,6 +624,29 @@ mod kind_override_tests {
         assert_eq!(
             next_bluetooth_kind_override(Some(BluetoothDeviceKind::Headphones)),
             None
+        );
+    }
+
+    #[test]
+    fn bluetooth_kind_label_never_exposes_debug_variant_names() {
+        for kind in [
+            BluetoothDeviceKind::Generic,
+            BluetoothDeviceKind::Mouse,
+            BluetoothDeviceKind::Keyboard,
+            BluetoothDeviceKind::Headphones,
+            BluetoothDeviceKind::Speaker,
+            BluetoothDeviceKind::Gamepad,
+            BluetoothDeviceKind::Watch,
+            BluetoothDeviceKind::Phone,
+        ] {
+            let label = bluetooth_kind_label(kind);
+            assert_ne!(label, "", "device kind {kind:?} must resolve a label");
+            assert_ne!(label, "Generic");
+            assert_ne!(label, "Headphones");
+        }
+        assert_eq!(
+            bluetooth_kind_label(BluetoothDeviceKind::Generic),
+            loc::t("WidgetDetailDevice")
         );
     }
 }

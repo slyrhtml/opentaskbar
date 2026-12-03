@@ -517,6 +517,24 @@ pub fn t_or(key: &str, fallback: &str) -> String {
     }
 }
 
+/// Maps `theme_packs` error codes (`"ErrorThemeInvalid: ..."`, `"ErrorThemeMissing"`,
+/// `"ErrorThemeInstall: ..."`, built-in overwrite errors) to localized user-facing text.
+pub fn localize_theme_error(error: &str) -> String {
+    let trimmed = error.trim();
+    if trimmed == "ErrorThemeMissing" || trimmed.starts_with("ErrorThemeMissing:") {
+        loc::t("ErrorThemeMissing")
+    } else if trimmed == "ErrorThemeInstall" || trimmed.starts_with("ErrorThemeInstall:") {
+        loc::t("ErrorThemeInstall")
+    } else if trimmed == "ErrorThemeInvalid"
+        || trimmed.starts_with("ErrorThemeInvalid:")
+        || trimmed.starts_with("Built-in theme ")
+    {
+        loc::t("ErrorThemeInvalid")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 /// `--settings-widget <id>`: opens Settings straight on the Widgets page with that card expanded.
 ///
 /// Returns the catalog id, so the caller stores a `&'static str` and an unknown value is a
@@ -1046,6 +1064,26 @@ mod deep_link_tests {
         assert_eq!(
             t_or("MissingSettingsLabelForTest", "Use OpenTaskBar tray menu"),
             "Use OpenTaskBar tray menu"
+        );
+    }
+
+    #[test]
+    fn theme_error_mapper_localizes_coded_and_prefixed_errors() {
+        assert_eq!(
+            localize_theme_error("ErrorThemeMissing"),
+            loc::t("ErrorThemeMissing")
+        );
+        assert_eq!(
+            localize_theme_error("ErrorThemeInvalid: too many files"),
+            loc::t("ErrorThemeInvalid")
+        );
+        assert_eq!(
+            localize_theme_error("ErrorThemeInstall: access denied"),
+            loc::t("ErrorThemeInstall")
+        );
+        assert_eq!(
+            localize_theme_error("Built-in theme 'nord' cannot be overwritten."),
+            loc::t("ErrorThemeInvalid")
         );
     }
 }

@@ -491,62 +491,64 @@ impl SettingsView {
                         .bg(rgba(active_color.to_gpui())),
                 )
                 .child(
-                    div()
-                        .id("figma-hex-input")
-                        .track_focus(&self.brush_hex_focus)
-                        .tab_index(0)
-                        .flex_1()
-                        .h(px(30.0))
-                        .px(px(10.0))
-                        .rounded(px(7.0))
-                        .bg(rgba(t.surface_muted))
-                        .border_1()
-                        .border_color(rgba(t.border))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .cursor_text()
-                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                            cx.stop_propagation();
-                            hex_focus.focus(window);
-                        })
-                        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                            let mut buffer = this.brush_hex.clone();
-                            if apply_keystroke(
-                                &mut buffer,
-                                &event.keystroke.key,
-                                event.keystroke.key_char.as_deref(),
-                                false,
-                            ) {
-                                this.brush_hex = buffer;
-                                if let Some(color) =
-                                    crate::design::brush::parse_hex(&this.brush_hex)
+                    apply_focus_ring(
+                        div()
+                            .id("figma-hex-input")
+                            .track_focus(&self.brush_hex_focus)
+                            .tab_index(0)
+                            .flex_1()
+                            .h(px(30.0))
+                            .px(px(10.0))
+                            .rounded(px(7.0))
+                            .bg(rgba(t.surface_muted))
+                            .border_1()
+                            .border_color(rgba(t.border))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .cursor_text(),
+                        t,
+                        FocusPolicy::Always,
+                    )
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        cx.stop_propagation();
+                        hex_focus.focus(window);
+                    })
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        let mut buffer = this.brush_hex.clone();
+                        if apply_keystroke(
+                            &mut buffer,
+                            &event.keystroke.key,
+                            event.keystroke.key_char.as_deref(),
+                            false,
+                        ) {
+                            this.brush_hex = buffer;
+                            if let Some(color) = crate::design::brush::parse_hex(&this.brush_hex) {
+                                this.brush_hsv = Hsv::from(color);
+                                this.brush_alpha = color.a;
+                                if this.brush_mode == BrushMode::Gradient
+                                    && let Some(stop) =
+                                        this.brush_stops.get_mut(this.brush_selected_stop)
                                 {
-                                    this.brush_hsv = Hsv::from(color);
-                                    this.brush_alpha = color.a;
-                                    if this.brush_mode == BrushMode::Gradient
-                                        && let Some(stop) =
-                                            this.brush_stops.get_mut(this.brush_selected_stop)
-                                    {
-                                        *stop = color;
-                                    }
+                                    *stop = color;
                                 }
-                                cx.notify();
                             }
-                        }))
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(rgba(t.text_secondary))
-                                .child(loc::t("ColorHEX")),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rgba(t.text_primary))
-                                .child(self.brush_hex.clone()),
-                        ),
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(rgba(t.text_secondary))
+                            .child(loc::t("ColorHEX")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgba(t.text_primary))
+                            .child(self.brush_hex.clone()),
+                    ),
                 )
                 .child(
                     div()

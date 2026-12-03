@@ -304,7 +304,7 @@ pub fn build_stack_flyout_spec(
     let mut blocks = Vec::with_capacity(entries.map_or(3, |list| list.len() + 3));
     match entries {
         None => {
-            blocks.push(FlyoutBlock::Note(localized_or("Loading", "Loading...")));
+            blocks.push(FlyoutBlock::Note(loc::t("AiUsageStatusLoading")));
         }
         Some([]) => {
             blocks.push(FlyoutBlock::Note(loc::t("StackEmpty")));

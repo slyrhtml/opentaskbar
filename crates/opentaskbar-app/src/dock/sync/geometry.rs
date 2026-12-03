@@ -6,6 +6,17 @@
 #![allow(clippy::map_unwrap_or)]
 use crate::dock::*;
 
+/// Physical screen rect of a shell button from its resting DIP cell. An empty
+/// result (hidden button) never overwrites a real anchor.
+pub(crate) fn shell_button_screen_anchor_in(
+    window: (i32, i32, i32, i32),
+    cell: Option<(f32, f32, f32, f32)>,
+    dpi: f32,
+) -> (i32, i32, i32, i32) {
+    cell.map(|button| anchor_from_window_rect(window, button, dpi))
+        .unwrap_or((0, 0, 0, 0))
+}
+
 /// Foreground is live state, not a property of a cached enumeration.
 fn refresh_foreground_flags(windows: &mut [RunningWindow], foreground: usize) {
     for window in windows {
@@ -30,20 +41,70 @@ impl DockState {
         if self.is_suspended() || self.light_strip {
             return;
         }
-        if self.drag.is_some() || self.stack_drag.is_some() || self.widget_drag.is_some() {
-            self.window_snapshot_dirty = true;
-            return;
-        }
-        if self.window_snapshot_in_flight {
-            // Coalesce creation bursts, but repeat the snapshot if a creation
-            // event arrived after enumeration began.
-            self.window_snapshot_dirty = true;
+        self.window_creation_signaled_at = Some(Instant::now());
+        // The shell reports creation before the new HWND is enumerable (and
+        // before UWP hosts get a title/AUMID), so the immediate scan normally
+        // misses it. Arm a bounded chain of short follow-up scans instead of
+        // waiting up to 800 ms for the poll. Overlapping events only restart
+        // the chain, so bursts coalesce into one bounded set of scans.
+        self.window_creation_follow_up.arm(false);
+        self.sync_window_creation_timer();
+        // Requests coalesce through `window_snapshot_in_flight`; a follow-up
+        // that could not start yet is replayed via the dirty flag. A drag freezes
+        // snapshots and replays the dirty scan once it ends.
+        self.window_snapshot_dirty = true;
+        self.request_window_snapshot();
+    }
+
+    /// Arms the single `TIMER_WINDOW_CREATION` one-shot for the pending
+    /// follow-up delay, or kills it when the chain is finished/suspended.
+    pub(crate) fn sync_window_creation_timer(&mut self) {
+        let delay = if self.is_suspended() {
+            None
         } else {
-            self.request_window_snapshot();
-            // Shell reports creation before the new HWND is always enumerable.
-            // One follow-up after this snapshot closes that race without polling
-            // continuously or delaying the first update.
-            self.window_snapshot_dirty = true;
+            layout::creation_follow_up_delay(self.window_creation_follow_up.attempt())
+        };
+        let Some(delay) = delay else {
+            self.stop_window_creation_follow_up();
+            return;
+        };
+        // SAFETY: `hwnd` is this dock's window; SetTimer replaces any pending
+        // one-shot of this id, so the chain never stacks timers.
+        unsafe {
+            SetTimer(
+                self.hwnd as HWND,
+                TIMER_WINDOW_CREATION,
+                u32::try_from(delay.as_millis()).unwrap_or(1).max(1),
+                None,
+            );
+        }
+    }
+
+    /// Ends the creation follow-up chain and disarms its timer. The creation
+    /// timestamp is dropped so the chain cannot later log a bogus latency.
+    pub(crate) fn stop_window_creation_follow_up(&mut self) {
+        self.window_creation_follow_up.reset();
+        self.window_creation_signaled_at = None;
+        // SAFETY: `hwnd` is this dock's window; killing an unarmed timer is a no-op.
+        unsafe {
+            let _ = KillTimer(self.hwnd as HWND, TIMER_WINDOW_CREATION);
+        }
+    }
+
+    /// Called when a `TIMER_WINDOW_CREATION` follow-up scan ran: re-arms the
+    /// next step of the chain, or disarms it after the last step.
+    pub(crate) fn advance_window_creation_follow_up(&mut self) {
+        self.window_creation_follow_up.on_snapshot();
+        self.sync_window_creation_timer();
+    }
+
+    /// Called when a follow-up timer fired during a drag: re-arms the same step
+    /// a bounded number of times so the drag cannot consume the chain.
+    pub(crate) fn defer_window_creation_follow_up(&mut self) {
+        if self.window_creation_follow_up.on_drag_deferred().is_none() {
+            self.advance_window_creation_follow_up();
+        } else {
+            self.sync_window_creation_timer();
         }
     }
 
@@ -181,6 +242,23 @@ impl DockState {
             }
         }
         self.slots = next;
+        if len_changed
+            && let Some(signaled) = self.window_creation_signaled_at.take()
+            && self
+                .slots
+                .iter()
+                .any(|slot| !slot.windows.is_empty() && slot.close_started.is_none())
+        {
+            // Creation to dock-state latency. DEBUG only (`OT_VERBOSE_LOG=1`) so
+            // the 100 ms target is measurable in a live session; one call per new
+            // window.
+            let elapsed_ms = opentaskbar_core::log::elapsed_ms(signaled);
+            opentaskbar_core::log::debug(format!(
+                "dock.window_created elapsed_ms={elapsed_ms} slots={} windows={}",
+                self.slots.len(),
+                self.running_windows.len()
+            ));
+        }
         if len_changed {
             self.rebuild_visual_tree();
             self.sync_window_bounds();
@@ -1165,10 +1243,21 @@ impl DockState {
         ))
     }
 
-    /// Physical screen rect of the shell button under the live layout, for the
-    /// dock that owns this state. Used to capture the clicked button at press
-    /// time (P-start-anchor) so `on_opened` never falls back to the resting
-    /// whole-window rect.
+    /// Physical screen rect of a shell button in the current dock window, built
+    /// on `shell_button_anchor_dips` (the resting layout). This is exactly the
+    /// rect `refresh_shell_button_anchors` publishes, so the press-time anchor
+    /// and the registry agree and a magnified/pressed hover can never shift the
+    /// menu away from the painted cell.
+    pub(crate) fn shell_button_screen_anchor(&self, kind: ShellButton) -> (i32, i32, i32, i32) {
+        let mut win_rc: RECT = unsafe { std::mem::zeroed() };
+        unsafe {
+            GetWindowRect(self.hwnd as HWND, &mut win_rc);
+        }
+        let window = (win_rc.left, win_rc.top, win_rc.right, win_rc.bottom);
+        shell_button_screen_anchor_in(window, self.shell_button_anchor_dips(kind), self.dpi)
+    }
+
+    #[cfg(test)]
     pub(crate) fn live_shell_button_screen_anchor(
         &self,
         kind: ShellButton,
@@ -1185,8 +1274,9 @@ impl DockState {
 
     /// Publishes the screen rects of the dock's Start, Search and tray/notification
     /// buttons. Start feeds the `on_opened` hook; Search and Control Center are
-    /// resolved from the same registry when their flyouts open. All three use the
-    /// live shell-button layout, so a flyout lands above the button that was clicked.
+    /// resolved from the same registry when their flyouts open. Start and Search
+    /// use the resting shell-button layout (identical to the press-time anchor),
+    /// so a flyout lands on the painted button cell, never on a magnified one.
     pub(crate) fn refresh_shell_button_anchors(&self) {
         let mut win_rc: RECT = unsafe { std::mem::zeroed() };
         unsafe {
@@ -1198,10 +1288,11 @@ impl DockState {
             (ShellButton::Start, FlyoutKind::Start),
             (ShellButton::Search, FlyoutKind::Search),
         ] {
-            let anchor = self
-                .shell_button_anchor_dips(shell)
-                .map(|button| anchor_from_window_rect(window, button, self.dpi))
-                .unwrap_or((0, 0, 0, 0));
+            let anchor = shell_button_screen_anchor_in(
+                window,
+                self.shell_button_anchor_dips(shell),
+                self.dpi,
+            );
             publish_shell_button_anchor(self.hwnd, kind, anchor);
         }
 

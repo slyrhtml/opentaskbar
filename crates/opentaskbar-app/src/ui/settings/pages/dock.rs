@@ -693,11 +693,8 @@ impl SettingsView {
                         "TrayUseCustomMenu",
                         t,
                         Some("\u{E700}"),
-                        t_or("TrayUseCustomMenu", "Use OpenTaskBar tray menu"),
-                        t_or(
-                            "SettingDescTrayUseCustomMenu",
-                            "Off: right-clicking a background app opens that app's own tray menu, like the Windows taskbar.",
-                        ),
+                        loc::t("TrayUseCustomMenu"),
+                        loc::t("SettingDescTrayUseCustomMenu"),
                         self.extra_bool_switch(
                             "sw-tray-custom-menu",
                             t,

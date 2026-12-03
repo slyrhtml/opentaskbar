@@ -44,10 +44,11 @@ fn start_flyout_uses_the_clicked_button_anchor() {
         .split("pub(crate) fn handle_mbutton_down")
         .next()
         .unwrap_or_default();
-    // Press captures the live (magnified) button screen rect with the owning
-    // dock, and the open path republishes it after the resting refresh so the
-    // flyout cannot drift back to the whole-window rect.
-    assert!(input.contains("live_shell_button_screen_anchor(ShellButton::Start)"));
+    // Press captures the resting button screen rect (the painted cell) with the
+    // owning dock, and the open path republishes the same resting rect so the
+    // flyout cannot drift to a magnified cell or the whole-window rect.
+    assert!(input.contains("shell_button_screen_anchor(ShellButton::Start)"));
+    assert!(!input.contains("live_shell_button_screen_anchor"));
     assert!(input.contains("note_press_with_owner(now, self.hwnd, anchor)"));
     assert!(input.contains("publish_shell_button_anchor(self.hwnd, FlyoutKind::Start, clicked)"));
     assert!(up.contains("ShellButton::Start => self.toggle_start_menu()"));

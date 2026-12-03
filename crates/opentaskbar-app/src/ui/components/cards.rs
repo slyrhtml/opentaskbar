@@ -23,10 +23,10 @@ pub fn section_card(theme: &UiTheme, title: impl Into<SharedString>, rows: Vec<A
         .w_full()
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(spacing::LG))
         .child(
             div()
-                .px(px(4.0))
+                .px(px(spacing::SM))
                 .text_size(px(fonts::scaled_size(13.0)))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgba(theme.text_secondary))
@@ -151,7 +151,7 @@ pub fn setting_row_inner(
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(2.0))
+        .gap(px(spacing::XS))
         .overflow_hidden()
         .child(
             div()
@@ -182,7 +182,7 @@ pub fn setting_row_inner(
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
+        .gap(px(spacing::XL))
         .px(px(ROW_INSET))
         .py(px(13.0));
 
@@ -254,7 +254,7 @@ pub fn setting_row_stack_inner(
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(2.0))
+        .gap(px(spacing::XS))
         .overflow_hidden()
         .child(
             div()
@@ -283,7 +283,7 @@ pub fn setting_row_stack_inner(
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(spacing::LG))
         .px(px(ROW_INSET))
         .py(px(13.0))
         .child(header)

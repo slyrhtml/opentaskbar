@@ -353,6 +353,18 @@ pub enum LiveEvent {
         id: u32,
         ratio: f32,
     },
+    /// Seek slider drag started (`ratio` is the press point). The widget owns the displayed
+    /// position until [`LiveEvent::SeekEnd`]; no provider sample may overwrite it.
+    SeekStart {
+        id: u32,
+        ratio: f32,
+    },
+    /// Seek slider drag ended. `ratio: None` keeps the last pointer position the widget already
+    /// owns (capture loss without a matching button-up); `Some` commits the release position.
+    SeekEnd {
+        id: u32,
+        ratio: Option<f32>,
+    },
     /// Text input committed with Enter (numeric inputs are clamped to their bounds).
     TextCommit {
         id: u32,

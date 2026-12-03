@@ -791,6 +791,8 @@ pub struct DockSettings {
     /// Per-event dock icon effects and magnification tuning.
     pub icon_animations: IconAnimationSettings,
     pub animations_enabled: bool,
+    #[serde(default)]
+    pub genie_effect: bool,
     /// Target animation frame rate (`None` = monitor VSync/Hz, `Some(fps)` = `15..=monitor_hz`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation_fps: Option<u32>,
@@ -1082,6 +1084,7 @@ impl Default for DockSettings {
             dock_icon_scale: 1.0,
             icon_animations: IconAnimationSettings::default(),
             animations_enabled: true,
+            genie_effect: false,
             animation_fps: None,
             magnification_enabled: true,
             magnification_expands_dock: true,

@@ -8,8 +8,42 @@ use crate::dock::*;
 
 impl DockState {
     fn replace_settings(&mut self, next: DockSettings) {
+        if self.settings != next {
+            self.cancel_genie(!next.genie_effect || !next.animations_enabled || next.focus_mode);
+        }
         self.icon_animations = next.icon_animations.sanitized();
         self.settings = next;
+        super::super::genie::update_renderer(&self.settings);
+    }
+
+    /// Writes this dock's settings change after merging it onto the current file,
+    /// so a concurrent Settings edit is kept instead of overwritten. Returns the
+    /// merged snapshot that was persisted.
+    ///
+    /// When the file changed since this dock last loaded or wrote it (typically a
+    /// Settings edit), the local snapshot is first rebased onto the newer file so
+    /// the follow-up reload keeps every field instead of reverting the other edit.
+    /// An unreadable file is treated as "no newer state" and the local snapshot is
+    /// written as-is.
+    pub(crate) fn save_settings_change(&mut self, path: &Path) -> std::io::Result<DockSettings> {
+        let merged = match settings::try_load_from(path) {
+            Ok(latest) if latest != self.settings_baseline => {
+                let merged = settings::merge_edited_settings(
+                    &self.settings_baseline,
+                    &self.settings,
+                    latest,
+                )
+                .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+                self.settings = merged.clone();
+                merged
+            }
+            _ => self.settings.clone(),
+        };
+        // Only a successful write becomes the new baseline: on failure memory and
+        // disk still agree on the old baseline, so the next attempt re-merges.
+        settings::save_to(path, &merged)?;
+        self.settings_baseline = merged.clone();
+        Ok(merged)
     }
 
     pub(crate) fn reload_settings_live(&mut self) {
@@ -17,6 +51,7 @@ impl DockState {
         // modal picker instead of leaving a stale snapshot on screen.
         window_picker::request_close_all();
         let next = settings::load_from(&settings::settings_path());
+        self.settings_baseline = next.clone();
         if self.settings != next {
             let _ = self.cancel_widget_or_stack_drag();
         }
@@ -52,6 +87,9 @@ impl DockState {
         // rebuild; the cached values feed every subsequent hot-path frame.
         self.effective = EffectiveMetrics::for_monitor(&next, self.mon_w_dips(), self.dpi);
         self.replace_settings(next);
+        // Settings reload is a full rebuild: styles/visibility may have changed
+        // outside the per-frame sync, so force a fresh native-state read.
+        self.invalidate_native_visibility();
         self.widget_runtime.sync_countdown_default(&self.settings);
         window_picker::set_picker_enabled(self.settings.previews_enabled);
         set_win_key_reveal_gate(&self.settings);
@@ -269,6 +307,7 @@ impl DockState {
     /// current thickness. Changing the work area makes Windows re-lay out every
     /// maximized window.
     fn sync_shell_reservation(&mut self) {
+        let corner_visible = self.desired_show_desktop_visible();
         if let Some(ref corner) = self.show_desktop_corner {
             let corner_h = self
                 .effective
@@ -279,13 +318,15 @@ impl DockState {
                 } else {
                     self.settings.dock_bottom_gap_pixels.max(0) as f32
                 };
-            corner.update_for_edge(
+            if corner.update_for_edge(
                 effective_edge(&self.settings),
                 self.monitor.clone(),
                 corner_h,
                 self.is_dark,
-                self.settings.show_desktop_button && !self.fullscreen_on_own_monitor,
-            );
+                corner_visible,
+            ) {
+                self.native_window.corner_visible = Some(corner_visible);
+            }
         }
         let desired_total_px = self.effective.reserved_strip_px(&self.settings, self.dpi);
         self.sync_monitor_appbar(desired_total_px);

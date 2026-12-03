@@ -1,4 +1,5 @@
-//! Unsigned MSI installer and language transforms using pinned WiX.
+//! Unsigned multilingual MSI installer (base `en-US` plus 13 embedded
+//! language transforms in `_Storages`) using pinned WiX.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,19 +7,375 @@ use std::process::Command;
 
 const WIX_VERSION: &str = "5.0.2";
 
+/// Extracts the primary numeric LCID from an MSI `PID_TEMPLATE` value such as
+/// `"x64;1055"` or `"Intel;3082"`.
+pub(crate) fn extract_template_language(template: &str) -> Result<String, String> {
+    let (_, langs) = template
+        .split_once(';')
+        .ok_or_else(|| format!("malformed MSI PID_TEMPLATE: {template:?}"))?;
+    let primary = langs
+        .split(',')
+        .next()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| format!("missing numeric LCID in MSI PID_TEMPLATE: {template:?}"))?;
+    Ok(primary.to_owned())
+}
+
+/// Appends embedded transform LCIDs onto the base MSI `PID_TEMPLATE` value
+/// (`"x64;1033"` -> `"x64;1033,1031,1055,..."`) while preserving architecture
+/// prefix, base language order, and deduplicating entries.
+pub(crate) fn merge_template_languages(
+    existing: &str,
+    extra_lcids: &[String],
+) -> Result<String, String> {
+    let (arch_prefix, langs) = existing
+        .split_once(';')
+        .ok_or_else(|| format!("malformed MSI PID_TEMPLATE: {existing:?}"))?;
+    let mut merged: Vec<String> = langs
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if merged.is_empty() {
+        return Err(format!(
+            "empty language list in MSI PID_TEMPLATE: {existing:?}"
+        ));
+    }
+    for lcid in extra_lcids {
+        let trimmed = lcid.trim();
+        if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("invalid LCID for MSI template: {lcid:?}"));
+        }
+        if !merged.iter().any(|entry| entry == trimmed) {
+            merged.push(trimmed.to_owned());
+        }
+    }
+    Ok(format!("{arch_prefix};{}", merged.join(",")))
+}
+
+#[cfg(windows)]
+pub(crate) mod msi_db {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+
+    const ERROR_SUCCESS: u32 = 0;
+    const ERROR_MORE_DATA: u32 = 234;
+    const ERROR_NO_MORE_ITEMS: u32 = 259;
+    const PID_TEMPLATE: u32 = 7;
+    const VT_LPSTR: u32 = 30;
+    const MSIDBOPEN_READONLY: *const u16 = std::ptr::null();
+    const MSIDBOPEN_TRANSACT: *const u16 = std::ptr::without_provenance(1);
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    #[link(name = "msi")]
+    unsafe extern "system" {
+        fn MsiCloseHandle(handle: u32) -> u32;
+        fn MsiCreateRecord(params: u32) -> u32;
+        fn MsiDatabaseCommit(db: u32) -> u32;
+        fn MsiDatabaseOpenViewW(db: u32, query: *const u16, view: *mut u32) -> u32;
+        fn MsiGetSummaryInformationW(
+            db: u32,
+            db_path: *const u16,
+            update_count: u32,
+            summary: *mut u32,
+        ) -> u32;
+        fn MsiOpenDatabaseW(db_path: *const u16, persist: *const u16, db: *mut u32) -> u32;
+        fn MsiRecordGetStringW(
+            record: u32,
+            field: u32,
+            value_buf: *mut u16,
+            cch_value_buf: *mut u32,
+        ) -> u32;
+        fn MsiRecordSetStreamW(record: u32, field: u32, file_path: *const u16) -> u32;
+        fn MsiRecordSetStringW(record: u32, field: u32, value: *const u16) -> u32;
+        fn MsiSummaryInfoGetPropertyW(
+            summary: u32,
+            property: u32,
+            data_type: *mut u32,
+            int_value: *mut i32,
+            ft_value: *mut FileTime,
+            str_value: *mut u16,
+            cch_str_value: *mut u32,
+        ) -> u32;
+        fn MsiSummaryInfoPersist(summary: u32) -> u32;
+        fn MsiSummaryInfoSetPropertyW(
+            summary: u32,
+            property: u32,
+            data_type: u32,
+            int_value: i32,
+            ft_value: *const FileTime,
+            str_value: *const u16,
+        ) -> u32;
+        fn MsiViewExecute(view: u32, record: u32) -> u32;
+        fn MsiViewFetch(view: u32, record: *mut u32) -> u32;
+    }
+
+    struct MsiHandle(u32);
+
+    impl Drop for MsiHandle {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                // SAFETY: `self.0` is an owned live MSI handle returned by `msi.dll`.
+                unsafe {
+                    let _ = MsiCloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    fn wide_os(value: &OsStr) -> Vec<u16> {
+        value.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    fn wide_str(value: &str) -> Vec<u16> {
+        wide_os(OsStr::new(value))
+    }
+
+    fn check(code: u32, context: &str) -> Result<(), String> {
+        if code == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(format!("{context} failed (Win32 MSI error {code})"))
+        }
+    }
+
+    fn open_db(path: &Path, persist: *const u16) -> Result<MsiHandle, String> {
+        let wide = wide_os(path.as_os_str());
+        let mut handle = 0u32;
+        // SAFETY: `wide` is NUL-terminated UTF-16 and `persist` is a documented MSI open mode.
+        let code = unsafe { MsiOpenDatabaseW(wide.as_ptr(), persist, &raw mut handle) };
+        check(code, &format!("MsiOpenDatabaseW({})", path.display()))?;
+        Ok(MsiHandle(handle))
+    }
+
+    fn read_summary_template(db: &MsiHandle) -> Result<String, String> {
+        let mut summary_raw = 0u32;
+        // SAFETY: `db.0` is a valid open MSI database handle.
+        let code =
+            unsafe { MsiGetSummaryInformationW(db.0, std::ptr::null(), 0, &raw mut summary_raw) };
+        check(code, "MsiGetSummaryInformationW(read)")?;
+        let summary = MsiHandle(summary_raw);
+        let mut data_type = 0u32;
+        let mut int_val = 0i32;
+        let mut ft = FileTime::default();
+        let mut buf = vec![0u16; 256];
+        let mut cch = buf.len() as u32;
+        // SAFETY: output pointers and buffer length match `buf` capacity.
+        let mut code = unsafe {
+            MsiSummaryInfoGetPropertyW(
+                summary.0,
+                PID_TEMPLATE,
+                &raw mut data_type,
+                &raw mut int_val,
+                &raw mut ft,
+                buf.as_mut_ptr(),
+                &raw mut cch,
+            )
+        };
+        if code == ERROR_MORE_DATA {
+            buf.resize(cch as usize + 1, 0);
+            cch = buf.len() as u32;
+            // SAFETY: resized buffer now fits `cch` UTF-16 code units plus NUL.
+            code = unsafe {
+                MsiSummaryInfoGetPropertyW(
+                    summary.0,
+                    PID_TEMPLATE,
+                    &raw mut data_type,
+                    &raw mut int_val,
+                    &raw mut ft,
+                    buf.as_mut_ptr(),
+                    &raw mut cch,
+                )
+            };
+        }
+        check(code, "MsiSummaryInfoGetPropertyW(PID_TEMPLATE)")?;
+        let end = buf.iter().position(|&ch| ch == 0).unwrap_or(cch as usize);
+        Ok(String::from_utf16_lossy(&buf[..end]))
+    }
+
+    pub(crate) fn read_template_language(msi_path: &Path) -> Result<String, String> {
+        let db = open_db(msi_path, MSIDBOPEN_READONLY)?;
+        let template = read_summary_template(&db)?;
+        super::extract_template_language(&template)
+    }
+
+    pub(crate) fn embed_transforms_and_update_template(
+        base_msi: &Path,
+        transforms: &[(String, PathBuf)],
+    ) -> Result<(), String> {
+        let db = open_db(base_msi, MSIDBOPEN_TRANSACT)?;
+        let query = wide_str("INSERT INTO `_Storages` (`Name`, `Data`) VALUES (?, ?)");
+        for (lcid, mst_path) in transforms {
+            let mut view_raw = 0u32;
+            // SAFETY: `db.0` is an open transacted MSI database and `query` is NUL-terminated.
+            let code = unsafe { MsiDatabaseOpenViewW(db.0, query.as_ptr(), &raw mut view_raw) };
+            check(code, "MsiDatabaseOpenViewW(INSERT _Storages)")?;
+            let view = MsiHandle(view_raw);
+            // SAFETY: creating a 2-field MSI record.
+            let rec = MsiHandle(unsafe { MsiCreateRecord(2) });
+            if rec.0 == 0 {
+                return Err("MsiCreateRecord(2) returned null handle".to_owned());
+            }
+            let name_w = wide_str(lcid);
+            let path_w = wide_os(mst_path.as_os_str());
+            // SAFETY: `rec.0` is a live 2-field record and strings are NUL-terminated UTF-16.
+            let code = unsafe { MsiRecordSetStringW(rec.0, 1, name_w.as_ptr()) };
+            check(code, &format!("MsiRecordSetStringW({lcid})"))?;
+            // SAFETY: `mst_path` is an existing transform file streamed into `_Storages.Data`.
+            let code = unsafe { MsiRecordSetStreamW(rec.0, 2, path_w.as_ptr()) };
+            check(
+                code,
+                &format!("MsiRecordSetStreamW({})", mst_path.display()),
+            )?;
+            // SAFETY: `view.0` and `rec.0` are valid handles matching the 2-parameter INSERT.
+            let code = unsafe { MsiViewExecute(view.0, rec.0) };
+            check(code, &format!("MsiViewExecute(embed {lcid})"))?;
+        }
+
+        let existing = read_summary_template(&db)?;
+        let lcids: Vec<String> = transforms.iter().map(|(lcid, _)| lcid.clone()).collect();
+        let updated = super::merge_template_languages(&existing, &lcids)?;
+        {
+            let mut summary_raw = 0u32;
+            // SAFETY: request summary info stream with 1 property update slot.
+            let code = unsafe {
+                MsiGetSummaryInformationW(db.0, std::ptr::null(), 1, &raw mut summary_raw)
+            };
+            check(code, "MsiGetSummaryInformationW(write)")?;
+            let summary = MsiHandle(summary_raw);
+            let updated_w = wide_str(&updated);
+            // SAFETY: `PID_TEMPLATE` takes a NUL-terminated `VT_LPSTR` string.
+            let code = unsafe {
+                MsiSummaryInfoSetPropertyW(
+                    summary.0,
+                    PID_TEMPLATE,
+                    VT_LPSTR,
+                    0,
+                    std::ptr::null(),
+                    updated_w.as_ptr(),
+                )
+            };
+            check(code, "MsiSummaryInfoSetPropertyW(PID_TEMPLATE)")?;
+            // SAFETY: persist updated summary stream before closing and committing DB.
+            let code = unsafe { MsiSummaryInfoPersist(summary.0) };
+            check(code, "MsiSummaryInfoPersist")?;
+        }
+
+        // SAFETY: commit all embedded `_Storages` and summary stream changes atomically.
+        let code = unsafe { MsiDatabaseCommit(db.0) };
+        check(code, "MsiDatabaseCommit")
+    }
+
+    pub(crate) fn inspect_embedded_transforms(
+        msi_path: &Path,
+    ) -> Result<(String, Vec<String>), String> {
+        let db = open_db(msi_path, MSIDBOPEN_READONLY)?;
+        let template = read_summary_template(&db)?;
+        let query = wide_str("SELECT `Name` FROM `_Storages`");
+        let mut view_raw = 0u32;
+        // SAFETY: read-only SELECT against `_Storages` system table.
+        let code = unsafe { MsiDatabaseOpenViewW(db.0, query.as_ptr(), &raw mut view_raw) };
+        check(code, "MsiDatabaseOpenViewW(SELECT _Storages)")?;
+        let view = MsiHandle(view_raw);
+        // SAFETY: parameterless SELECT execution.
+        let code = unsafe { MsiViewExecute(view.0, 0) };
+        check(code, "MsiViewExecute(SELECT _Storages)")?;
+        let mut storages = Vec::new();
+        loop {
+            let mut rec_raw = 0u32;
+            // SAFETY: fetch next row from executed `_Storages` view.
+            let code = unsafe { MsiViewFetch(view.0, &raw mut rec_raw) };
+            if code == ERROR_NO_MORE_ITEMS {
+                break;
+            }
+            check(code, "MsiViewFetch(_Storages)")?;
+            let rec = MsiHandle(rec_raw);
+            let mut buf = vec![0u16; 128];
+            let mut cch = buf.len() as u32;
+            // SAFETY: read column 1 (`Name`) into `buf`.
+            let mut rcode =
+                unsafe { MsiRecordGetStringW(rec.0, 1, buf.as_mut_ptr(), &raw mut cch) };
+            if rcode == ERROR_MORE_DATA {
+                buf.resize(cch as usize + 1, 0);
+                cch = buf.len() as u32;
+                // SAFETY: resized buffer fits the string plus NUL terminator.
+                rcode = unsafe { MsiRecordGetStringW(rec.0, 1, buf.as_mut_ptr(), &raw mut cch) };
+            }
+            check(rcode, "MsiRecordGetStringW(_Storages.Name)")?;
+            let end = buf.iter().position(|&ch| ch == 0).unwrap_or(cch as usize);
+            storages.push(String::from_utf16_lossy(&buf[..end]));
+        }
+        Ok((template, storages))
+    }
+
+    #[cfg(test)]
+    pub(super) fn create_test_database(msi_path: &Path, template: &str) -> Result<(), String> {
+        const MSIDBOPEN_CREATE: *const u16 = std::ptr::without_provenance(3);
+        let db = open_db(msi_path, MSIDBOPEN_CREATE)?;
+        {
+            let mut summary_raw = 0u32;
+            // SAFETY: create summary info stream with 1 property slot on new test DB.
+            let code = unsafe {
+                MsiGetSummaryInformationW(db.0, std::ptr::null(), 1, &raw mut summary_raw)
+            };
+            check(code, "MsiGetSummaryInformationW(create)")?;
+            let summary = MsiHandle(summary_raw);
+            let template_w = wide_str(template);
+            // SAFETY: write initial `PID_TEMPLATE` string to summary stream.
+            let code = unsafe {
+                MsiSummaryInfoSetPropertyW(
+                    summary.0,
+                    PID_TEMPLATE,
+                    VT_LPSTR,
+                    0,
+                    std::ptr::null(),
+                    template_w.as_ptr(),
+                )
+            };
+            check(code, "MsiSummaryInfoSetPropertyW(create)")?;
+            // SAFETY: persist summary stream before committing DB.
+            let code = unsafe { MsiSummaryInfoPersist(summary.0) };
+            check(code, "MsiSummaryInfoPersist(create)")?;
+        }
+        // SAFETY: commit the newly created test MSI database.
+        let code = unsafe { MsiDatabaseCommit(db.0) };
+        check(code, "MsiDatabaseCommit(create)")
+    }
+}
+
 fn wix_output(root: &Path, tool: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new(tool)
         .args(args)
         .current_dir(root)
         .output()
         .map_err(|error| error.to_string())?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     if !output.status.success() {
-        return Err(format!(
-            "WiX failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = if !stderr.trim().is_empty() {
+            stderr.trim()
+        } else {
+            stdout.trim()
+        };
+        return Err(format!("WiX failed ({}): {detail}", output.status));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(stdout)
+}
+
+fn has_ui_extension(extensions_output: &str) -> bool {
+    extensions_output.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        fields.next() == Some("WixToolset.UI.wixext") && fields.next() == Some(WIX_VERSION)
+    })
 }
 
 pub(super) fn resolve_wix(root: &Path, install: bool) -> Result<PathBuf, String> {
@@ -57,11 +414,11 @@ pub(super) fn resolve_wix(root: &Path, install: bool) -> Result<PathBuf, String>
     } else {
         return Err(format!("WiX {WIX_VERSION} required; use --install-tool"));
     };
-    let extensions = wix_output(root, &tool, &["extension", "list", "-g"])?;
-    let installed = extensions.lines().any(|line| {
-        let mut fields = line.split_whitespace();
-        fields.next() == Some("WixToolset.UI.wixext") && fields.next() == Some(WIX_VERSION)
-    });
+    // WiX 5 exits non-zero when the global extension cache is empty on a fresh
+    // runner; treat a non-zero `extension list` as not installed so
+    // `--install-tool` can add `WixToolset.UI.wixext` instead of aborting early.
+    let installed = wix_output(root, &tool, &["extension", "list", "-g"])
+        .is_ok_and(|extensions| has_ui_extension(&extensions));
     if !installed {
         if !install {
             return Err("WiX UI extension missing; use --install-tool".to_owned());
@@ -130,7 +487,9 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     let (version, channel) = crate::version::parse_tag(tag).ok_or("invalid release tag")?;
     let options = super::parse(&build_args)?;
     let arch = &options.arch;
-    println!("Unsigned MSI: OpenTaskbar-{tag}-win-{arch}.msi (13 language transforms)");
+    println!(
+        "Unsigned multilingual MSI: OpenTaskbar-{tag}-win-{arch}.msi (13 embedded transforms)"
+    );
     if options.dry_run {
         return Ok(());
     }
@@ -162,11 +521,17 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
             format!("Readme={}", root.join("README.md").display()),
             format!("License={}", license.display()),
             format!("LicenseRtf={}", rtf.display()),
-            "DowngradeText=A newer version of OpenTaskbar is already installed.".to_owned(),
-            "LaunchText=Launch OpenTaskbar".to_owned(),
         ];
         let wxs = root.join("packaging/msi/OpenTaskbar.wxs");
+        let loc_dir = root.join("packaging/msi/localization");
         let build = |culture: &str, destination: &Path| {
+            let loc_file = loc_dir.join(format!("{culture}.wxl"));
+            if !loc_file.is_file() {
+                return Err(format!(
+                    "missing WiX localization file: {}",
+                    loc_file.display()
+                ));
+            }
             let mut args = vec![
                 "build",
                 "-nologo",
@@ -183,6 +548,8 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
                 "none",
                 "-culture",
                 culture,
+                "-loc",
+                loc_file.to_str().ok_or("invalid WiX localization path")?,
                 "-out",
                 destination.to_str().ok_or("invalid MSI output path")?,
                 wxs.to_str().ok_or("invalid WiX source path")?,
@@ -193,7 +560,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
         let msi = staging.join(format!("{base}.msi"));
         build("en-US", &msi)?;
         let msi_path = msi.to_str().ok_or("invalid MSI path")?;
-        let mut outputs = vec![msi.clone()];
+        let mut embedded_transforms: Vec<(String, PathBuf)> = Vec::new();
         for culture in cultures.iter().filter(|name| name.as_str() != "en-US") {
             let localized = staging.join(format!("{culture}.msi"));
             let transform = staging.join(format!("{base}-{culture}.mst"));
@@ -212,30 +579,32 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
                     "language",
                 ],
             )?;
-            outputs.push(transform);
+            #[cfg(windows)]
+            {
+                let lcid = msi_db::read_template_language(&localized)?;
+                embedded_transforms.push((lcid, transform));
+            }
+            #[cfg(not(windows))]
+            let _ = (&mut embedded_transforms, transform);
         }
+        #[cfg(windows)]
+        msi_db::embed_transforms_and_update_template(&msi, &embedded_transforms)?;
         // Preserve the existing intentional ICE61 and ICE91 exceptions.
         super::execute(
             &root,
             &wix,
             &["msi", "validate", msi_path, "-sice", "61", "-sice", "91"],
         )?;
-        for path in &outputs {
-            if !path.is_file() {
-                return Err(format!("missing WiX output: {}", path.display()));
-            }
+        if !msi.is_file() {
+            return Err(format!("missing WiX output: {}", msi.display()));
         }
         if super::provenance::commit(&root)? != commit {
             return Err("source changed during MSI build".to_owned());
         }
         super::provenance::check(&root, &payload, &commit, tag, None)?;
-        for path in outputs {
-            let name = path.file_name().ok_or("invalid MSI artifact filename")?;
-            let destination = output.join(name);
-            fs::rename(&path, &destination).map_err(|error| error.to_string())?;
-            super::provenance::record(&root, &destination, &commit, tag, Some(&payload))?;
-        }
-        Ok(())
+        let destination = output.join(format!("{base}.msi"));
+        fs::rename(&msi, &destination).map_err(|error| error.to_string())?;
+        super::provenance::record(&root, &destination, &commit, tag, Some(&payload))
     })();
     let cleanup = fs::remove_dir_all(&staging);
     result?;
@@ -249,5 +618,68 @@ mod tests {
     #[test]
     fn escapes_rtf_control_characters() {
         assert!(license_rtf("a{b}\\c\n").contains("a\\{b\\}\\\\c\\par "));
+    }
+
+    #[test]
+    fn ui_extension_parser_matches_exact_pinned_version() {
+        assert!(has_ui_extension("WixToolset.UI.wixext 5.0.2\n"));
+        assert!(!has_ui_extension("WixToolset.UI.wixext 5.0.1\n"));
+        assert!(!has_ui_extension(""));
+    }
+
+    #[test]
+    fn template_language_extraction_and_merge_preserve_arch_and_dedupe() {
+        assert_eq!(extract_template_language("x64;1055").as_deref(), Ok("1055"));
+        assert_eq!(
+            extract_template_language("Intel;3082").as_deref(),
+            Ok("3082")
+        );
+        assert!(extract_template_language("x64").is_err());
+
+        let merged = merge_template_languages(
+            "x64;1033",
+            &[
+                "1031".to_owned(),
+                "1055".to_owned(),
+                "1033".to_owned(),
+                "3082".to_owned(),
+                "1055".to_owned(),
+            ],
+        )
+        .expect("valid template merge");
+        assert_eq!(merged, "x64;1033,1031,1055,3082");
+        assert!(merge_template_languages("x64;1033", &["tr-TR".to_owned()]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn msi_db_embeds_transforms_and_updates_summary_template() {
+        let stage = super::super::workspace::Stage::new(&std::env::temp_dir(), "msi-embed-test")
+            .expect("temporary test directory");
+        let base_msi = stage.path().join("base.msi");
+        let mst_de = stage.path().join("de.mst");
+        let mst_tr = stage.path().join("tr.mst");
+        // `_Storages` requires valid OLE compound-file substorages (which real
+        // WiX `.mst` transforms are); minimal MSI databases satisfy that format.
+        msi_db::create_test_database(&mst_de, "x64;1031").expect("create de storage fixture");
+        msi_db::create_test_database(&mst_tr, "x64;1055").expect("create tr storage fixture");
+
+        msi_db::create_test_database(&base_msi, "x64;1033").expect("create test msi");
+        assert_eq!(
+            msi_db::read_template_language(&base_msi).as_deref(),
+            Ok("1033")
+        );
+
+        msi_db::embed_transforms_and_update_template(
+            &base_msi,
+            &[("1031".to_owned(), mst_de), ("1055".to_owned(), mst_tr)],
+        )
+        .expect("embed transforms");
+
+        let (template, storages) =
+            msi_db::inspect_embedded_transforms(&base_msi).expect("inspect embedded transforms");
+        assert_eq!(template, "x64;1033,1031,1055");
+        assert!(storages.iter().any(|name| name == "1031"));
+        assert!(storages.iter().any(|name| name == "1055"));
     }
 }

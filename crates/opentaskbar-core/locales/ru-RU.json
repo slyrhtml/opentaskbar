@@ -315,6 +315,7 @@
     "AnimRepeat": "Повторы",
     "AnimLoop": "Повторять, пока курсор на значке",
     "AnimResetAll": "Сбросить все анимации",
+    "AnimGenieEffect": "Переход окон «Джинн»",
     "General": "Общие",
     "Appearance": "Оформление",
     "PreviewFlyout": "Предпросмотр панели",
@@ -463,7 +464,7 @@
     "MirrorMainDock": "Дублировать основной док",
     "MirrorMainDockDescription": "Использовать оформление, закреплённые приложения и виджеты основного дока на других экранах.",
     "RevealDockOnWinKey": "Показывать док при нажатии клавиши Windows",
-    "RevealDockOnWinKeyDescription": "Сразу показывает скрытый док при одиночном нажатии клавиши Windows.",
+    "RevealDockOnWinKeyDescription": "Сразу показывает док при нажатии клавиши Windows, когда он скрыт при автоматическом скрытии или полноэкранным приложением.",
     "SecondaryAppsDescription": "Выберите, какие открытые окна отображать на дополнительных панелях.",
     "SecondaryAppsCurrent": "Только окна на этом мониторе",
     "SecondaryAppsAll": "Все открытые окна",
@@ -814,7 +815,8 @@
     "DisplayIslandWidgetsDesc": "Выберите, где отображаются активные виджеты, сохраняя прежние настройки.",
     "DisplayOpenSettings": "Управление экранами",
     "DisplaySingleMonitorHint": "Подключён один экран. Параметры нескольких экранов станут доступны при подключении второго монитора.",
-    "DisplayDisconnectedNote": "Сохранённый основной экран ({0}) отключён. Используется основной экран Windows до повторного подключения."
+    "DisplayDisconnectedNote": "Сохранённый основной экран ({0}) отключён. Используется основной экран Windows до повторного подключения.",
+    "AppGroupDefaultName": "Группа {0}"
   },
   "widgets": {
     "AiUsageCompact": "Компактное использование ИИ",
@@ -1177,7 +1179,9 @@
     "WidgetApprovalRequired": "Требуется подтверждение",
     "WidgetCountEmpty": "Пусто",
     "AiUsageUnknownProvider": "Неизвестный AI-провайдер",
-    "IslandGapLabel": "Промежуток между островами"
+    "IslandGapLabel": "Промежуток между островами",
+    "HudNumLockOn": "Num Lock ВКЛ.",
+    "HudNumLockOff": "Num Lock ВЫКЛ."
   },
   "common": {
     "SearchButtonColor": "Цвет значка поиска",
@@ -1382,7 +1386,10 @@
     "SearchSectionAiAgentMonitor": "Мониторинг AI-агентов",
     "SearchSectionBehaviorDisplays": "Поведение и мониторы",
     "SearchSectionMotion": "Анимация",
-    "SearchSectionLayoutDimensions": "Макет и размеры"
+    "SearchSectionLayoutDimensions": "Макет и размеры",
+    "ErrorPinAppUnavailable": "Не удалось закрепить приложение. Его исполняемый файл или ярлык недоступен.",
+    "ErrorPinBackgroundTargetEmpty": "Не удалось закрепить фоновое приложение. Цель закрепления пуста.",
+    "ErrorSaveDockPin": "Не удалось сохранить закрепление в доке. Убедитесь, что папка настроек доступна для записи, и повторите попытку."
   },
   "telemetry": {
     "StorageFree": "{0} ГиБ свободно",

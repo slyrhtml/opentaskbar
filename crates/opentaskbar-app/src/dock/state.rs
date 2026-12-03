@@ -736,8 +736,13 @@ pub struct DockState {
     pub(crate) is_dark: bool,
     pub(crate) reload_msg: u32,
     pub(crate) settings: DockSettings,
+    /// The on-disk snapshot `settings` was loaded from or last written as. Dock writes
+    /// merge their edits onto the file's current state against this baseline, so edits
+    /// another window persisted in the meantime are not overwritten.
+    pub(crate) settings_baseline: DockSettings,
     /// Sanitized once per settings snapshot; animation frames only read this copy.
     pub(crate) icon_animations: opentaskbar_core::settings::IconAnimationSettings,
+    pub(super) genie: Option<super::genie::Transition>,
     /// Cached WS-1 effective geometry/density for this monitor.
     pub(crate) effective: EffectiveMetrics,
     pub(crate) pins: Vec<PinnedApp>,
@@ -750,6 +755,10 @@ pub struct DockState {
     /// A creation event arrived while an enumeration was already in flight.
     pub(crate) window_snapshot_dirty: bool,
     pub(crate) last_window_snapshot: Option<Instant>,
+    /// Creation → short follow-up scan chain (drives `TIMER_WINDOW_CREATION`).
+    pub(crate) window_creation_follow_up: layout::WindowCreationFollowUp,
+    /// When the latest creation signal arrived; used only for latency telemetry.
+    pub(crate) window_creation_signaled_at: Option<Instant>,
     /// Mouse-driven chip rebuilds collapse into one per frame budget.
     pub(crate) last_widget_refresh: Option<Instant>,
     /// Secondary docks either mirror the main strip or reserve a light shelf.
@@ -945,6 +954,10 @@ pub struct DockState {
     /// a different display must never hide this dock.
     pub(crate) last_fullscreen_scan: Option<Instant>,
     pub(crate) fullscreen_on_own_monitor: bool,
+    /// Latest multi-monitor fullscreen scan. Used only to remove the HWND of an
+    /// already hidden dock from cross-process hit testing; it never changes the
+    /// visual auto-hide target, the corner or own-monitor reveal gating.
+    pub(crate) cached_fullscreen_any_monitor: bool,
     /// Cached `flyout_reposition::is_anchored()` answer (>=2 s TTL). The 200 ms
     /// guard tick reads the cache instead of validating the Start process.
     pub(crate) cached_anchored: Option<(Instant, bool)>,
@@ -978,6 +991,9 @@ pub struct DockState {
     pub(crate) hide_vel: f32,
     pub(crate) hide_opacity_applied: f32,
     pub(crate) target_hidden: bool,
+    /// Cached Win32 state for the dock HWND and Show Desktop corner so
+    /// `sync_window_input_and_visibility` only calls Win32 APIs on transitions.
+    pub(crate) native_window: crate::dock::autohide::NativeWindowCache,
     /// Single Win-key grace deadline shared by the low-level hook, keyboard
     /// navigation and direct Win32 key paths (#164). Always armed through
     /// `arm_win_key_reveal` so the setting gate cannot be bypassed.
@@ -1005,6 +1021,7 @@ impl DockState {
         light_strip: bool,
     ) -> windows::core::Result<Self> {
         let dpi = monitor.dpi_scale;
+        let settings_baseline = settings.clone();
         let icon_animations = settings.icon_animations.sanitized();
         // Theme pack, Windows accent and editor overrides must be live before the
         // first surface is drawn so startup matches a later live reload.
@@ -1013,6 +1030,7 @@ impl DockState {
         set_win_key_reveal_gate(&settings);
         sync_replace_volume_osd(&settings);
         let dcomp = DcompEngine::new(hwnd)?;
+        super::genie::update_renderer(&settings);
         let profile = layout::size_profile(&settings);
         let base = profile.cell;
         let pill_h = pill_height_dips(&settings);
@@ -1306,6 +1324,7 @@ impl DockState {
         );
         let target_fps = Arc::new(AtomicU32::new(initial_fps));
         let effective = EffectiveMetrics::for_monitor(&settings, monitor.width() as f32 / dpi, dpi);
+        let initial_corner_visible = show_desktop_corner.is_some() && settings.show_desktop_button;
         let mut state = Self {
             hwnd,
             monitor,
@@ -1314,7 +1333,9 @@ impl DockState {
             is_dark,
             reload_msg,
             settings,
+            settings_baseline,
             icon_animations,
+            genie: None,
             effective,
             pins,
             slots: initial_slots,
@@ -1323,6 +1344,8 @@ impl DockState {
             window_snapshot_in_flight: false,
             window_snapshot_dirty: false,
             last_window_snapshot: None,
+            window_creation_follow_up: layout::WindowCreationFollowUp::default(),
+            window_creation_signaled_at: None,
             last_widget_refresh: None,
             is_secondary,
             light_strip,
@@ -1457,6 +1480,7 @@ impl DockState {
             cached_overlap: false,
             last_fullscreen_scan: None,
             fullscreen_on_own_monitor: false,
+            cached_fullscreen_any_monitor: false,
             cached_anchored: None,
             last_anchor_pending: false,
             last_start_menu_open: false,
@@ -1478,6 +1502,12 @@ impl DockState {
             hide_vel: 0.0,
             hide_opacity_applied: 1.0,
             target_hidden: false,
+            // Startup (`run.rs`) creates the HWND without `WS_EX_TRANSPARENT`,
+            // shows it with `SW_SHOWNOACTIVATE`, and creates the corner with
+            // `initial_corner_visible`.
+            native_window: crate::dock::autohide::NativeWindowCache::new_visible(
+                initial_corner_visible,
+            ),
             win_key_reveal_until: None,
             last_frame: None,
             last_window_rect: Some(initial_rect),

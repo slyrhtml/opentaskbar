@@ -11,22 +11,14 @@ use crate::dock::dynamic_island::*;
 pub(crate) fn make_volume_hud_event(pct: u8, muted: bool, settings: &DockSettings) -> HudEvent {
     let pct = pct.min(100);
     let (icon, title, progress) = if muted || pct == 0 {
-        (
-            "\u{E74F}",
-            crate::dock::localized_or("AudioMuted", "Muted"),
-            Some(0.0),
-        )
+        ("\u{E74F}", loc::t("AudioMuted"), Some(0.0))
     } else {
         let icon = match pct {
             0..=33 => "\u{E993}",
             34..=66 => "\u{E994}",
             _ => "\u{E995}",
         };
-        (
-            icon,
-            crate::dock::localized_or("Volume", "Volume"),
-            Some(f32::from(pct) / 100.0),
-        )
+        (icon, loc::t("Volume"), Some(f32::from(pct) / 100.0))
     };
     HudEvent {
         kind: crate::platform::hud_monitor::HudKind::Volume,

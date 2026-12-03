@@ -241,6 +241,15 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::SeqCst)
 }
 
+/// Whether any window picker is currently shown (used by the Escape hook, which
+/// can focus a picker that otherwise has no dock keyboard path).
+pub fn any_active() -> bool {
+    !ACTIVE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .is_empty()
+}
+
 fn track(hwnd: usize) {
     let mut guard = ACTIVE.lock().unwrap_or_else(|error| error.into_inner());
     if !guard.contains(&hwnd) {

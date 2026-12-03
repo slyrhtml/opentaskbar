@@ -275,7 +275,7 @@ impl SettingsView {
 
         let custom_actions = if widgets::custom_widgets::is_custom(wid) {
             let approved = widgets::custom_widgets::is_approved(wid, &self.settings);
-            let mut row = div().flex().items_center().gap(px(6.0));
+            let mut row = div().flex().flex_wrap().items_center().gap(px(spacing::MD));
             if !approved {
                 row = row.child(compact_card_button(
                     SharedString::from(format!("wapprove-{wid}")),
@@ -410,25 +410,32 @@ impl SettingsView {
             .flex_1()
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(px(widget_card::TEXT_GAP))
             .min_w_0()
+            .overflow_hidden()
             .child(
-                div().flex().items_center().gap(px(7.0)).min_w_0().child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(fonts::scaled_size(12.5)))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgba(t.text_primary))
-                        .child(widgets::widget_name(w.id)),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .min_w_0()
+                    .child(widget_card_icon(wid, &self.settings, t, is_dark))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(fonts::scaled_size(widget_card::TITLE_SIZE)))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgba(t.text_primary))
+                            .child(widgets::widget_name(w.id)),
+                    ),
             );
         if let Some(sub) = summary {
             meta = meta.child(
                 div()
                     .w_full()
                     .min_w_0()
-                    .text_size(px(fonts::scaled_size(11.0)))
+                    .text_size(px(fonts::scaled_size(widget_card::DESCRIPTION_SIZE)))
                     .text_color(rgba(t.text_secondary))
                     .child(sub),
             );
@@ -451,7 +458,7 @@ impl SettingsView {
                     div()
                         .w_full()
                         .min_w_0()
-                        .text_size(px(fonts::scaled_size(10.0)))
+                        .text_size(px(fonts::scaled_size(widget_card::STATUS_SIZE)))
                         .text_color(rgba(if is_action_error {
                             t.destructive
                         } else {
@@ -461,6 +468,19 @@ impl SettingsView {
                 );
             }
         }
+
+        // Keep custom widget management actions in a wrapped secondary row so they never
+        // compress the title or shift the Settings/toggle rail out of column alignment.
+        let custom_bar = (custom_actions.is_some() || icon_button.is_some()).then(|| {
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(spacing::MD))
+                .when_some(custom_actions, |bar, actions| bar.child(actions))
+                .when_some(icon_button, |bar, btn| bar.child(btn))
+        });
 
         // Only flex-grow horizontally when laid out beside the preview in the expanded header;
         // inside the vertical collapsed `head` column, `.flex_1()` would collapse `flex-basis`
@@ -472,21 +492,22 @@ impl SettingsView {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(spacing::LG))
             .child(meta)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.0))
+                    .gap(px(widget_card::ACTION_GAP))
                     .flex_shrink_0()
-                    .when_some(custom_actions, |row, b| row.child(b))
-                    .when_some(icon_button, |row, b| row.child(b))
                     .when_some(cfg_button, |row, b| row.child(b))
                     .child(if available || enabled {
                         enable_switch.into_any_element()
                     } else {
-                        div().opacity(0.4).child(enable_switch).into_any_element()
+                        div()
+                            .opacity(DISABLED_OPACITY)
+                            .child(enable_switch)
+                            .into_any_element()
                     }),
             );
 
@@ -494,24 +515,47 @@ impl SettingsView {
             div()
                 .w_full()
                 .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(14.0))
-                .children(preview_box)
-                .child(footer)
+                .flex_col()
+                .gap(px(spacing::LG))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(14.0))
+                        .children(preview_box)
+                        .child(footer),
+                )
+                .children(custom_bar)
         } else {
-            div().w_full().flex().flex_col().child(footer)
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::LG))
+                .child(footer)
+                .children(custom_bar)
         };
 
         let mut card = div()
             .when(expanded, |c| c.w_full().flex_shrink_0())
-            .when(!expanded, |c| c.flex_1().min_w_0())
+            .when(!expanded, |c| {
+                // Collapsed cards fill their equal-width grid slot, match sibling row height
+                // via `h_full()`, keep a consistent minimum height for 1-line vs 2-line cards,
+                // and center their header vertically without `flex_1()` collapsing height.
+                c.w_full()
+                    .h_full()
+                    .min_w_0()
+                    .min_h(px(widget_card::MIN_HEIGHT))
+                    .justify_center()
+            })
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .p(px(13.0))
-            .rounded(px(4.0))
+            .gap(px(widget_card::GAP))
+            .p(px(widget_card::PADDING))
+            .rounded(px(widget_card::RADIUS))
             .bg(rgba(t.surface))
             .border_1()
             .border_color(rgba(border_col))
@@ -522,7 +566,7 @@ impl SettingsView {
             let rows = self.render_widget_inline_settings(wid, t, window, cx);
             let mut drawer = div()
                 .w_full()
-                .pt(px(8.0))
+                .pt(px(spacing::LG))
                 .border_t_1()
                 .border_color(rgba(t.separator))
                 .flex()
@@ -531,7 +575,8 @@ impl SettingsView {
             for (idx, row) in rows.into_iter().enumerate() {
                 drawer = drawer.child(row);
                 if idx + 1 < count {
-                    drawer = drawer.child(div().h(px(1.0)).mx(px(8.0)).bg(rgba(t.separator)));
+                    drawer =
+                        drawer.child(div().h(px(1.0)).mx(px(spacing::LG)).bg(rgba(t.separator)));
                 }
             }
             card = card.child(drawer);

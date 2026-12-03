@@ -11,25 +11,6 @@ use crate::widgets::telemetry::*;
 // WS-G additions: full AI detail, GPU meter, forecast helpers and media seek.
 // ============================================================================================
 
-// WS-G forecast helpers: stable English labels independent of UI locale.
-pub const SHORT_DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-pub fn forecast_describe_wmo(code: i64) -> (&'static str, bool) {
-    match code {
-        0 => ("Clear", false),
-        1 | 2 => ("Partly cloudy", false),
-        3 => ("Overcast", false),
-        45 | 48 => ("Fog", false),
-        51..=57 => ("Drizzle", true),
-        61..=67 => ("Rain", true),
-        71..=77 => ("Snow", true),
-        80..=82 => ("Showers", true),
-        85 | 86 => ("Snow showers", true),
-        95..=99 => ("Thunderstorm", true),
-        _ => ("Cloudy", false),
-    }
-}
-
 // ============================================================================================
 // Full AI detail (`AiUsageService.Parse` parity — used by WS-C's AI flyout).
 // ============================================================================================

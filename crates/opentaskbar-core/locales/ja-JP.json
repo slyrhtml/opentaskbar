@@ -315,6 +315,7 @@
     "AnimRepeat": "繰り返し回数",
     "AnimLoop": "ポインターが乗っている間繰り返す",
     "AnimResetAll": "すべてのアニメーションをリセット",
+    "AnimGenieEffect": "ジニーウインドウエフェクト",
     "General": "全般",
     "Appearance": "外観",
     "PreviewFlyout": "フライアウトをプレビュー",
@@ -463,7 +464,7 @@
     "MirrorMainDock": "メイン ドックをミラーリング",
     "MirrorMainDockDescription": "他のディスプレイにもメイン ドックの配置、ピン留めアプリ、ウィジェットを表示します。",
     "RevealDockOnWinKey": "Windows キーを押したときにドックを表示",
-    "RevealDockOnWinKeyDescription": "自動非表示の有効時に Windows キーを単独で押すとドックを即座に表示します。",
+    "RevealDockOnWinKeyDescription": "自動非表示や全画面アプリによってドックが隠れているとき、Windows キーを押すとドックを即座に表示します。",
     "SecondaryAppsDescription": "サブディスプレイのドックに表示する開いているウィンドウを選択します。",
     "SecondaryAppsCurrent": "このディスプレイのウィンドウのみ",
     "SecondaryAppsAll": "すべての開いているウィンドウ",
@@ -814,7 +815,8 @@
     "DisplayIslandWidgetsDesc": "保存済みの配置を保持したまま、有効なウィジェットの表示先を選択します。",
     "DisplayOpenSettings": "ディスプレイを管理",
     "DisplaySingleMonitorHint": "接続されているディスプレイは 1 台です。別のモニターを接続するとマルチディスプレイ設定が有効になります。",
-    "DisplayDisconnectedNote": "保存済みのメインディスプレイ ({0}) が切断されています。再接続されるまでプライマリ画面を使用します。"
+    "DisplayDisconnectedNote": "保存済みのメインディスプレイ ({0}) が切断されています。再接続されるまでプライマリ画面を使用します。",
+    "AppGroupDefaultName": "グループ {0}"
   },
   "widgets": {
     "AiUsageCompact": "AI 使用状況をコンパクト表示",
@@ -1177,7 +1179,9 @@
     "WidgetApprovalRequired": "承認が必要です",
     "WidgetCountEmpty": "空",
     "AiUsageUnknownProvider": "不明な AI プロバイダー",
-    "IslandGapLabel": "アイランド間隔"
+    "IslandGapLabel": "アイランド間隔",
+    "HudNumLockOn": "Num Lock オン",
+    "HudNumLockOff": "Num Lock オフ"
   },
   "common": {
     "SearchButtonColor": "検索アイコンの色",
@@ -1382,7 +1386,10 @@
     "SearchSectionAiAgentMonitor": "AI エージェント モニター",
     "SearchSectionBehaviorDisplays": "動作とディスプレイ",
     "SearchSectionMotion": "モーション",
-    "SearchSectionLayoutDimensions": "レイアウトとサイズ"
+    "SearchSectionLayoutDimensions": "レイアウトとサイズ",
+    "ErrorPinAppUnavailable": "アプリをピン留めできませんでした。実行ファイルまたはショートカットが利用できません。",
+    "ErrorPinBackgroundTargetEmpty": "バックグラウンドアプリをピン留めできませんでした。ピン留め先が空です。",
+    "ErrorSaveDockPin": "ドックのピン留めを保存できませんでした。設定フォルダーが書き込み可能か確認して、もう一度お試しください。"
   },
   "telemetry": {
     "StorageFree": "空き {0} GiB",

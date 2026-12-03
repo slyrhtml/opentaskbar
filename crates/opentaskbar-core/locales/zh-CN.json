@@ -315,6 +315,7 @@
     "AnimRepeat": "重复次数",
     "AnimLoop": "悬停时持续重复",
     "AnimResetAll": "重置所有动画",
+    "AnimGenieEffect": "神奇效果窗口过渡",
     "General": "常规",
     "Appearance": "外观",
     "PreviewFlyout": "预览弹出面板",
@@ -463,7 +464,7 @@
     "MirrorMainDock": "镜像主停靠栏",
     "MirrorMainDockDescription": "在其他显示器上使用主停靠栏的布局、固定应用和小组件。",
     "RevealDockOnWinKey": "按下 Windows 键时显示停靠栏",
-    "RevealDockOnWinKeyDescription": "启用自动隐藏时，轻按 Windows 键立即显示停靠栏。",
+    "RevealDockOnWinKeyDescription": "当停靠栏因自动隐藏或全屏应用而隐藏时，轻按 Windows 键可立即显示停靠栏。",
     "SecondaryAppsDescription": "选择在副显示器程序坞上显示的打开窗口。",
     "SecondaryAppsCurrent": "仅此显示器上的窗口",
     "SecondaryAppsAll": "所有打开的窗口",
@@ -814,7 +815,8 @@
     "DisplayIslandWidgetsDesc": "在不丢失已保存配置的情况下选择活动小组件的显示位置。",
     "DisplayOpenSettings": "管理显示器",
     "DisplaySingleMonitorHint": "当前仅连接一台显示器。连接另一台显示器后将启用多显示器选项。",
-    "DisplayDisconnectedNote": "已保存的主显示器（{0}）已断开连接。重新连接前将使用主显示器。"
+    "DisplayDisconnectedNote": "已保存的主显示器（{0}）已断开连接。重新连接前将使用主显示器。",
+    "AppGroupDefaultName": "分组 {0}"
   },
   "widgets": {
     "AiUsageCompact": "紧凑显示 AI 用量",
@@ -1177,7 +1179,9 @@
     "WidgetApprovalRequired": "需要批准",
     "WidgetCountEmpty": "空",
     "AiUsageUnknownProvider": "未知的 AI 提供程序",
-    "IslandGapLabel": "岛屿间距"
+    "IslandGapLabel": "岛屿间距",
+    "HudNumLockOn": "Num Lock 开启",
+    "HudNumLockOff": "Num Lock 关闭"
   },
   "common": {
     "SearchButtonColor": "搜索图标颜色",
@@ -1382,7 +1386,10 @@
     "SearchSectionAiAgentMonitor": "AI 代理监视器",
     "SearchSectionBehaviorDisplays": "行为与显示器",
     "SearchSectionMotion": "动效",
-    "SearchSectionLayoutDimensions": "布局与尺寸"
+    "SearchSectionLayoutDimensions": "布局与尺寸",
+    "ErrorPinAppUnavailable": "无法固定该应用。其可执行文件或快捷方式不可用。",
+    "ErrorPinBackgroundTargetEmpty": "无法固定后台应用。固定目标为空。",
+    "ErrorSaveDockPin": "无法保存 Dock 固定项。请检查设置文件夹是否可写，然后重试。"
   },
   "telemetry": {
     "StorageFree": "剩余 {0} GiB",

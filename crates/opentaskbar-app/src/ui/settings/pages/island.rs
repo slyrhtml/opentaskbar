@@ -403,11 +403,8 @@ impl SettingsView {
                             "DynamicIslandReplaceVolumeOsd",
                             t,
                             Some("\u{E74F}"),
-                            t_or("DynamicIslandReplaceVolumeOsd", "Replace Windows volume OSD"),
-                            t_or(
-                                "SettingDescDynamicIslandReplaceVolumeOsd",
-                                "Intercept the volume keys so the Dynamic Island HUD replaces Windows' native volume overlay.",
-                            ),
+                            loc::t("DynamicIslandReplaceVolumeOsd"),
+                            loc::t("SettingDescDynamicIslandReplaceVolumeOsd"),
                             self.extra_bool_switch(
                                 "sw-island-replace-volume-osd",
                                 t,

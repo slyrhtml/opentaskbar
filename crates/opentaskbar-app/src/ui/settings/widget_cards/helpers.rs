@@ -96,45 +96,7 @@ fn brand_logo(provider_id: &str) -> Option<std::sync::Arc<BrandLogo>> {
     BRAND_LOGO_CACHE[index]
         .get_or_init(|| {
             let data = crate::design::brand_paths::brand_path_data(id)?;
-            let (winding, ops, _) = crate::design::brand_paths::parse_stream_geometry(data);
-            let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
-            let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
-            let mut grow = |x: f32, y: f32| {
-                min_x = min_x.min(x);
-                min_y = min_y.min(y);
-                max_x = max_x.max(x);
-                max_y = max_y.max(y);
-            };
-            use crate::design::brand_paths::PathOp;
-            for op in &ops {
-                match *op {
-                    PathOp::MoveTo(x, y) | PathOp::LineTo(x, y) => grow(x, y),
-                    PathOp::CubicTo(x1, y1, x2, y2, x, y) => {
-                        grow(x1, y1);
-                        grow(x2, y2);
-                        grow(x, y);
-                    }
-                    PathOp::QuadTo(x1, y1, x, y) => {
-                        grow(x1, y1);
-                        grow(x, y);
-                    }
-                    PathOp::ArcTo { x, y, .. } => grow(x, y),
-                    PathOp::Close => {}
-                }
-            }
-            if !(min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite()) {
-                return None;
-            }
-            let width = (max_x - min_x).max(0.01);
-            let height = (max_y - min_y).max(0.01);
-            Some(std::sync::Arc::new(BrandLogo {
-                winding,
-                ops,
-                min_x,
-                min_y,
-                width,
-                height,
-            }))
+            parse_brand_logo(data)
         })
         .clone()
 }
@@ -184,9 +146,30 @@ fn parse_brand_logo(data: &str) -> Option<std::sync::Arc<BrandLogo>> {
     }))
 }
 
+const MAX_PATH_DATA_CACHE: usize = 64;
+static PATH_DATA_CACHE: std::sync::LazyLock<
+    std::sync::RwLock<std::collections::HashMap<String, Option<std::sync::Arc<BrandLogo>>>>,
+> = std::sync::LazyLock::new(|| std::sync::RwLock::new(std::collections::HashMap::new()));
+
+fn cached_path_logo(data: &str) -> Option<std::sync::Arc<BrandLogo>> {
+    if let Ok(cache) = PATH_DATA_CACHE.read()
+        && let Some(hit) = cache.get(data)
+    {
+        return hit.clone();
+    }
+    let parsed = parse_brand_logo(data);
+    if let Ok(mut cache) = PATH_DATA_CACHE.write() {
+        if cache.len() >= MAX_PATH_DATA_CACHE {
+            cache.clear();
+        }
+        cache.insert(data.to_owned(), parsed.clone());
+    }
+    parsed
+}
+
 /// Paints arbitrary `StreamGeometry` path data in GPUI at `size_px` using `tint`.
 pub fn path_data_canvas(data: &str, tint: (u8, u8, u8), size_px: f32) -> Option<impl IntoElement> {
-    parse_brand_logo(data).map(|logo| brand_logo_canvas(logo, tint, size_px))
+    cached_path_logo(data).map(|logo| brand_logo_canvas(logo, tint, size_px))
 }
 
 /// Paints one provider silhouette, uniformly scaled and centred inside `size_px` at `tint`.
@@ -297,6 +280,84 @@ pub fn ai_brand_badge(provider_id: &str, brand_color: (u8, u8, u8), is_dark: boo
     }
 }
 
+fn default_widget_card_icon(wid: &str) -> WidgetIcon {
+    if let Some(brand_path) = crate::design::brand_paths::brand_path_data(wid) {
+        return WidgetIcon::PathData(brand_path.to_owned());
+    }
+    if wid == "screenshot" {
+        return WidgetIcon::PathData(
+            crate::design::brand_paths::SCREENSHOT_CAPTURE_PATH.to_owned(),
+        );
+    }
+    let fallback_code = if widgets::custom_widgets::is_custom(wid) {
+        0xE81E
+    } else {
+        widget_glyph(wid)
+            .chars()
+            .next()
+            .map_or(0xF246, |ch| ch as u32)
+    };
+    WidgetIcon::Glyph(fallback_code as u16)
+}
+
+/// Resolves and renders the 20x20 DIP icon slot shown beside a widget card title.
+/// Respects custom/theme overrides via `resolve_widget_icon` and renders AI provider
+/// brands with their tinted vector badge.
+pub fn widget_card_icon(
+    wid: &str,
+    settings: &DockSettings,
+    theme: &UiTheme,
+    is_dark: bool,
+) -> gpui::AnyElement {
+    let default = default_widget_card_icon(wid);
+    let resolved = widgets::widget_icons::resolve_widget_icon(wid, settings, default);
+    if let Some(brand_path) = crate::design::brand_paths::brand_path_data(wid)
+        && matches!(&resolved, WidgetIcon::PathData(data) if data == brand_path)
+    {
+        return ai_brand_badge(
+            wid,
+            widgets::ai_provider_color_for_theme(wid, is_dark),
+            is_dark,
+        )
+        .into_any_element();
+    }
+
+    let tint_rgb = (
+        ((theme.text_primary >> 24) & 0xff) as u8,
+        ((theme.text_primary >> 16) & 0xff) as u8,
+        ((theme.text_primary >> 8) & 0xff) as u8,
+    );
+    let inner: gpui::AnyElement = match resolved {
+        WidgetIcon::Asset(path) => img(SharedString::from(path.to_string_lossy().into_owned()))
+            .w(px(16.0))
+            .h(px(16.0))
+            .rounded(px(3.0))
+            .flex_shrink_0()
+            .into_any_element(),
+        WidgetIcon::PathData(data) => path_data_canvas(&data, tint_rgb, 16.0).map_or_else(
+            || icon_glyph(widget_glyph(wid), 16.0, theme.text_primary).into_any_element(),
+            IntoElement::into_any_element,
+        ),
+        WidgetIcon::Glyph(code) => icon_glyph_owned(
+            char::from_u32(u32::from(code))
+                .unwrap_or('\u{F246}')
+                .to_string(),
+            16.0,
+            theme.text_primary,
+        )
+        .into_any_element(),
+    };
+
+    div()
+        .size(px(20.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .child(inner)
+        .into_any_element()
+}
+
 /// Reads a widget density override using its canonical PascalCase key (`"Clock"`, `"Weather"`,
 /// `"SystemStats"`), falling back to any legacy casing stored before canonicalization.
 pub fn read_density_override(settings: &DockSettings, canonical_id: &str) -> WidgetDensityMode {
@@ -396,4 +457,83 @@ pub fn launch_ai_cli_sign_in(provider_id: &str) -> bool {
     };
     command.args(args.iter().copied()).arg("& pause");
     command.spawn().is_ok()
+}
+
+#[cfg(test)]
+mod widget_card_icon_tests {
+    use super::*;
+
+    #[test]
+    fn every_builtin_catalog_widget_resolves_a_specific_icon() {
+        let settings = DockSettings::default();
+        for w in widgets::registry::BUILTINS.iter().filter(|w| w.catalog) {
+            let icon = default_widget_card_icon(w.id);
+            if let Some(brand) = crate::design::brand_paths::brand_path_data(w.id) {
+                assert!(
+                    matches!(&icon, WidgetIcon::PathData(data) if data == brand),
+                    "AI widget `{}` must use its brand path",
+                    w.id
+                );
+                assert!(
+                    brand_logo(w.id).is_some(),
+                    "AI widget `{}` must parse its brand logo",
+                    w.id
+                );
+            } else if w.id == "screenshot" {
+                assert!(matches!(
+                    &icon,
+                    WidgetIcon::PathData(data) if data == crate::design::brand_paths::SCREENSHOT_CAPTURE_PATH
+                ));
+            } else {
+                let fallback_code = FALLBACK_WIDGET_GLYPH.chars().next().map_or(0, |c| c as u16);
+                assert!(
+                    matches!(icon, WidgetIcon::Glyph(code) if code != fallback_code),
+                    "Built-in widget `{}` should not fall back to the generic glyph",
+                    w.id
+                );
+            }
+
+            let resolved = widgets::widget_icons::resolve_widget_icon(w.id, &settings, icon);
+            assert!(matches!(
+                resolved,
+                WidgetIcon::PathData(_) | WidgetIcon::Glyph(_) | WidgetIcon::Asset(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn custom_widget_respects_icon_override() {
+        let mut settings = DockSettings::default();
+        widgets::set_setting(
+            &mut settings,
+            "CustomWidgetIcons",
+            serde_json::json!({ "custom_demo": "M0 0 L10 10 Z" }),
+        );
+        let default = default_widget_card_icon("custom_demo");
+        let fallback_code = FALLBACK_WIDGET_GLYPH.chars().next().map_or(0, |c| c as u16);
+        assert!(matches!(default, WidgetIcon::Glyph(code) if code == fallback_code));
+
+        let resolved =
+            widgets::widget_icons::resolve_widget_icon("custom_demo", &settings, default);
+        assert!(matches!(resolved, WidgetIcon::PathData(ref p) if p == "M0 0 L10 10 Z"));
+    }
+
+    #[test]
+    fn ai_provider_colors_adapt_between_light_and_dark_themes() {
+        for wid in BRAND_LOGO_IDS {
+            let dark = widgets::ai_provider_color_for_theme(wid, true);
+            let light = widgets::ai_provider_color_for_theme(wid, false);
+            assert_ne!(
+                dark, light,
+                "AI provider `{wid}` should adapt color for light vs dark contrast"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_path_data_does_not_panic_and_returns_none() {
+        assert!(parse_brand_logo("").is_none());
+        assert!(parse_brand_logo("not valid path data").is_none());
+        assert!(cached_path_logo("").is_none());
+    }
 }

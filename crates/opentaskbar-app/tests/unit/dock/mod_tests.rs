@@ -106,6 +106,27 @@ fn shell_anchors_are_selected_per_kind_not_across_kinds() {
 }
 
 #[test]
+fn destroying_a_dock_drops_only_its_own_start_anchor_entries() {
+    let mut anchors = vec![
+        (11, FlyoutKind::Start, (100, 900, 160, 940)),
+        (11, FlyoutKind::ControlCenter, (300, 900, 360, 940)),
+        (22, FlyoutKind::Start, (-1860, 900, -1800, 940)),
+    ];
+    retain_dock(&mut anchors, 11);
+    // The destroyed dock's Start *and* other kinds are gone; the surviving dock
+    // keeps its anchor so a monitor-only Start open still resolves a real owner.
+    assert_eq!(
+        anchors,
+        vec![(22, FlyoutKind::Start, (-1860, 900, -1800, 940))]
+    );
+    retain_dock(&mut anchors, 22);
+    assert_eq!(anchors.len(), 0);
+    // A handle with no published anchors is a no-op, not a panic.
+    retain_dock(&mut anchors, 99);
+    assert_eq!(anchors.len(), 0);
+}
+
+#[test]
 fn clicked_start_button_anchor_wins_over_the_resting_rect() {
     use crate::platform::start_menu_state::choose_start_anchor;
     let clicked = (120, 900, 180, 940);
@@ -154,6 +175,103 @@ fn clicked_dock_anchor_wins_over_monitor_guess() {
 }
 
 #[test]
+fn windows_key_start_picks_the_dock_on_the_start_windows_monitor() {
+    // No dock pressed (Windows key): `dock_hwnd == 0`. The anchor must come
+    // from the monitor where the Start window opened, not the first-inserted
+    // (primary) dock. The old `select_anchor_for(hwnd == 0)` returned the
+    // primary dock here.
+    let anchors = [
+        (11, FlyoutKind::Start, (100, 900, 160, 940)), // primary (inserted first)
+        (22, FlyoutKind::Start, (-1860, 900, -1800, 940)), // left secondary dock
+        (33, FlyoutKind::Start, (0, 0, 0, 0)),         // hidden Start button
+    ];
+    let monitors = |hwnd: usize| match hwnd {
+        11 => 1,
+        22 | 33 => 2,
+        900 => 2, // the Start window opened on monitor 2
+        _ => 0,
+    };
+    assert_eq!(
+        select_start_owner_for(&anchors, 0, monitors),
+        (11, (100, 900, 160, 940)),
+        "an unknown Start window keeps the deterministic first-valid dock"
+    );
+    assert_eq!(
+        select_start_owner_for(&anchors, 900, monitors),
+        (22, (-1860, 900, -1800, 940))
+    );
+    // Only when the Start window's monitor hosts no dock does the first valid
+    // dock win; a hidden rect is never selected.
+    let monitors_other = |hwnd: usize| match hwnd {
+        11 => 1,
+        22 => 2,
+        900 => 3,
+        _ => 0,
+    };
+    assert_eq!(
+        select_start_owner_for(&anchors, 900, monitors_other),
+        (11, (100, 900, 160, 940))
+    );
+    assert_eq!(
+        select_anchor_for(&anchors, FlyoutKind::Start, 900, monitors),
+        (-1860, 900, -1800, 940)
+    );
+}
+
+#[test]
+fn resting_start_anchor_matches_the_painted_cell_not_a_magnified_one() {
+    use crate::dock::layout::centered_shell_rect;
+    use crate::dock::shell_buttons::is_shell_button_visible;
+    use crate::dock::sync::shell_button_screen_anchor_in;
+    let settings = DockSettings::default();
+    assert!(is_shell_button_visible(&settings, ShellButton::Start));
+    let base = settings.size_profile().cell;
+    let center = 60.0;
+    // The resting cell is exactly what `shell_button_anchor_dips` returns
+    // (`rest_pill_geometry_at` + `rest_scroll_metrics`, cell = painted width).
+    let resting = centered_shell_rect(center, base, 960.0, 1024.0);
+    for dpi in [96.0, 120.0, 144.0, 168.0] {
+        for window in [(0, 900, 800, 1080), (-1920, 0, -1120, 1080)] {
+            let painted = shell_button_screen_anchor_in(window, Some(resting), dpi);
+            // Press-time and registry rects are built by the same helper, so
+            // they agree bit for bit (no repeated repositioning).
+            assert_eq!(
+                shell_button_screen_anchor_in(
+                    window,
+                    Some(centered_shell_rect(center, base, 960.0, 1024.0)),
+                    dpi
+                ),
+                painted
+            );
+            // The old live path used the magnified (>= 1x) cell. That rect is
+            // wider than the painted one and must never be the press anchor.
+            let magnified = centered_shell_rect(center, base * 1.25, 960.0, 1024.0);
+            assert!(
+                shell_button_screen_anchor_in(window, Some(magnified), dpi).2
+                    - shell_button_screen_anchor_in(window, Some(magnified), dpi).0
+                    > painted.2 - painted.0
+            );
+            // The magnified rect also lifts the top edge onto the icon band.
+            let lifted = centered_shell_rect(center, base * 1.25, 930.0, 1024.0);
+            assert!(
+                shell_button_screen_anchor_in(window, Some(lifted), dpi).1
+                    < shell_button_screen_anchor_in(window, Some(resting), dpi).1
+            );
+            let left_inset = f64::from(base) * 0.5 * f64::from(dpi);
+            let expected_left = (f64::from(window.0) + f64::from(center) * f64::from(dpi)
+                - left_inset)
+                .round() as i32;
+            assert_eq!(painted.0, expected_left);
+        }
+    }
+    // A hidden button never produces a fake anchor.
+    assert_eq!(
+        shell_button_screen_anchor_in((0, 0, 800, 1080), None, 1.0),
+        (0, 0, 0, 0)
+    );
+}
+
+#[test]
 fn flyout_message_codes_are_distinct_and_round_trip() {
     let mut codes = std::collections::HashSet::new();
     for kind in [
@@ -190,6 +308,8 @@ fn every_shell_flyout_open_path_posts_the_anchor_request() {
         include_str!("../../../src/dock/sync/settings.rs"),
         include_str!("../../../src/dock/sync/visuals.rs"),
         include_str!("../../../src/dock/flyouts.rs"),
+        include_str!("../../../src/dock/genie.rs"),
+        include_str!("../../../src/dock/genie/gpu.rs"),
         include_str!("../../../src/dock/messages.rs"),
         include_str!("../../../src/dock/messages/helpers.rs"),
         include_str!("../../../src/dock/messages/hooks.rs"),
@@ -759,6 +879,19 @@ fn async_snapshot_and_widget_refresh_throttles_come_from_one_policy() {
     let now = Instant::now();
     assert!(!layout::window_snapshot_due(Some(now), true, now));
     assert!(layout::widget_refresh_due(None, now));
+}
+
+#[test]
+fn window_creation_follow_up_stays_bounded_and_faster_than_the_poll() {
+    // The creation chain is the only path that reaches snapshots before the
+    // 800 ms poll; each step must stay well inside the 100 ms first-window
+    // target or the UWP settle window, and the chain must always end.
+    let delays = layout::WINDOW_CREATION_FOLLOW_UP_DELAYS;
+    assert!(delays[0] <= Duration::from_millis(50));
+    assert!(delays[0] < layout::WINDOW_SNAPSHOT_MIN_INTERVAL);
+    assert!(delays.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(layout::creation_follow_up_delay(delays.len()), None);
+    assert_eq!(TIMER_WINDOW_CREATION, 15);
 }
 
 #[test]
@@ -3050,6 +3183,26 @@ fn hidden_dock_is_transparent_even_at_the_bottom_edge() {
 }
 
 #[test]
+fn auto_hidden_dock_hides_native_hwnd_after_tuck_and_immediately_in_fullscreen() {
+    use crate::dock::autohide::dock_native_window_should_hide;
+    // Visible dock must never hide its HWND.
+    assert!(!dock_native_window_should_hide(false, false, 0.0, false));
+    assert!(!dock_native_window_should_hide(false, true, 1.0, false));
+    // Fullscreen suppression hides immediately regardless of tuck progress or an
+    // active drag/resize/pan (which is cancelled on hide so no grab can stick).
+    assert!(dock_native_window_should_hide(true, true, 0.0, false));
+    assert!(dock_native_window_should_hide(true, true, 0.0, true));
+    assert!(dock_native_window_should_hide(true, true, 1.0, true));
+    // Normal auto-hide stays visible during the tuck animation (WS_EX_TRANSPARENT
+    // handles click-through), then hides the HWND once fully tucked.
+    assert!(!dock_native_window_should_hide(true, false, 0.5, false));
+    assert!(dock_native_window_should_hide(true, false, 0.99, false));
+    assert!(dock_native_window_should_hide(true, false, 1.0, false));
+    // Outside fullscreen, active drag/resize/pan keeps the HWND alive until done.
+    assert!(!dock_native_window_should_hide(true, false, 1.0, true));
+}
+
+#[test]
 fn edge_band_mouse_move_requests_reveal_only_while_hidden_outside_fullscreen() {
     use crate::dock::autohide::edge_reveal_requested;
     for fullscreen in [false, true] {
@@ -3099,6 +3252,112 @@ fn edge_reveal_hook_is_installed_and_posts_the_private_message() {
         src.contains("WM_APP_EDGE_REVEAL"),
         "edge motion must post the UI-thread reveal message"
     );
+}
+
+#[test]
+fn native_visibility_sync_is_single_authoritative_and_never_inverted() {
+    let autohide = include_str!("../../../src/dock/autohide.rs");
+    let setter_start = autohide
+        .find("pub(crate) fn set_target_hidden")
+        .expect("set_target_hidden");
+    let setter_end = autohide[setter_start..]
+        .find("pub(crate) fn is_overlapped_by_window")
+        .map(|off| setter_start + off)
+        .expect("is_overlapped_by_window");
+    let setter_body = &autohide[setter_start..setter_end];
+    assert!(
+        !setter_body.contains("sync_window_input_and_visibility("),
+        "set_target_hidden must not duplicate the sync run by evaluate_auto_hide_inner"
+    );
+    assert!(
+        !autohide.contains("if visible != hide_hwnd"),
+        "inverted IsWindowVisible guard must never reappear"
+    );
+
+    let wndproc = include_str!("../../../src/dock/messages/wndproc.rs");
+    let cap_start = wndproc
+        .find("WM_CAPTURECHANGED =>")
+        .expect("WM_CAPTURECHANGED arm");
+    let cap_end = wndproc[cap_start..]
+        .find("WM_RBUTTONUP =>")
+        .map(|off| cap_start + off)
+        .expect("WM_RBUTTONUP arm");
+    let cap_body = &wndproc[cap_start..cap_end];
+    assert!(
+        cap_body.contains("resize_drag.take()") && cap_body.contains("scroll_pan.take()"),
+        "unintentional capture loss must clear resize/scroll interaction locks"
+    );
+
+    let act_start = wndproc
+        .find("WM_MOUSEACTIVATE =>")
+        .expect("WM_MOUSEACTIVATE arm");
+    let act_end = wndproc[act_start..]
+        .find("WM_LBUTTONDOWN =>")
+        .map(|off| act_start + off)
+        .expect("WM_LBUTTONDOWN arm");
+    let act_body = &wndproc[act_start..act_end];
+    assert!(
+        act_body.contains("dock_input_transparent("),
+        "a passthrough dock must never activate on mouse down"
+    );
+}
+
+#[test]
+fn native_dock_visibility_and_corner_policies_cover_all_lifecycle_modes() {
+    use crate::dock::autohide::{
+        NativeDockVisibility, native_dock_visibility, show_desktop_corner_should_be_visible,
+    };
+
+    assert_eq!(
+        native_dock_visibility(false, false, 0.0, false, false),
+        NativeDockVisibility::Interactive
+    );
+    assert_eq!(
+        native_dock_visibility(true, false, 0.0, false, false),
+        NativeDockVisibility::Passthrough
+    );
+    assert_eq!(
+        native_dock_visibility(true, false, 0.98, false, false),
+        NativeDockVisibility::Passthrough
+    );
+    assert_eq!(
+        native_dock_visibility(true, false, 0.99, false, false),
+        NativeDockVisibility::Hidden
+    );
+    assert_eq!(
+        native_dock_visibility(true, false, 1.0, true, false),
+        NativeDockVisibility::Interactive
+    );
+    assert_eq!(
+        native_dock_visibility(true, true, 0.0, true, false),
+        NativeDockVisibility::Hidden
+    );
+
+    assert!(show_desktop_corner_should_be_visible(
+        true,
+        false,
+        NativeDockVisibility::Interactive
+    ));
+    assert!(show_desktop_corner_should_be_visible(
+        true,
+        false,
+        NativeDockVisibility::Passthrough
+    ));
+    assert!(!show_desktop_corner_should_be_visible(
+        true,
+        false,
+        NativeDockVisibility::Hidden
+    ));
+    assert!(!show_desktop_corner_should_be_visible(
+        true,
+        true,
+        NativeDockVisibility::Interactive
+    ));
+    assert!(!show_desktop_corner_should_be_visible(
+        false,
+        false,
+        NativeDockVisibility::Interactive
+    ));
 }
 
 #[test]

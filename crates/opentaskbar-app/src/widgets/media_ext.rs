@@ -498,6 +498,9 @@ pub struct MediaTimeline {
     anchor_timestamp: f64,
     rate: f64,
     seek_hold_until: Option<f64>,
+    /// While `true` the user owns the slider: provider samples may not re-anchor the
+    /// displayed position. Transport/rate changes are still applied.
+    drag_hold: bool,
     /// Last stale position rejected during a seek hold. Keeping this separate
     /// from `sample` prevents the stale echo from becoming the new comparison
     /// baseline (which could extend the hold or swallow real progress).
@@ -535,6 +538,7 @@ impl MediaTimeline {
         self.anchor_timestamp = 0.0;
         self.rate = 0.0;
         self.seek_hold_until = None;
+        self.drag_hold = false;
         self.last_rejected_position = None;
     }
 
@@ -552,20 +556,31 @@ impl MediaTimeline {
             1.0
         };
 
+        if self.drag_hold {
+            self.apply_drag_hold(sample, rate, timestamp);
+            return;
+        }
+
         let same_item = self.sample.as_ref().is_some_and(|prev| {
             prev.identity == sample.identity && (prev.end_secs - sample.end_secs).abs() < 1e-6
         });
 
-        // Out-of-order (older valid provider timestamp reporting an earlier position) sample for
-        // the same item must not rewind the timeline, while still applying Play/Pause or rate changes.
+        // Out-of-order sample (a provider timestamp that is not newer than the stored one) reporting an
+        // earlier position must not rewind the timeline, while still applying Play/Pause or rate
+        // changes. The anchor is kept when it already sits ahead of that stale position: the seek
+        // hold may have accepted the newer sample and this catch-all must not undo it. An unstamped
+        // provider cannot prove ordering and stays authoritative.
         if same_item
             && let Some(prev_sample) = self.sample.as_ref()
-            && let Some(prev_updated) = prev_sample.updated_at
             && let Some(next_updated) = sample.updated_at
-            && next_updated <= prev_updated + 1e-6
+            && prev_sample
+                .updated_at
+                .is_some_and(|prev| next_updated <= prev + 1e-6)
             && sample.position_secs + 1e-6 < prev_sample.position_secs
         {
-            if !self.rate.eq(&rate) {
+            let anchor_ahead =
+                self.anchor_position > sample.position_secs + SEEK_STALE_TOLERANCE_SECS;
+            if !self.rate.eq(&rate) && !anchor_ahead {
                 self.anchor_position = self.position_at(timestamp);
                 self.anchor_timestamp = timestamp;
                 self.rate = rate;
@@ -628,6 +643,55 @@ impl MediaTimeline {
     pub fn rate(&self) -> f64 {
         self.rate
     }
+
+    /// Starts a drag hold at the user's current position. Until [`Self::end_drag_hold`] the
+    /// provider cannot move the displayed position; anchoring here also lets the seek-confirmation
+    /// logic judge the post-release echo against the released position instead of the pre-drag
+    /// one (a stale provider sample would otherwise rewind the slider after the drag).
+    pub fn begin_drag_hold(&mut self, seconds: f64, timestamp: f64) {
+        self.anchor_position = seconds.clamp(0.0, self.duration());
+        self.anchor_timestamp = timestamp;
+        self.seek_hold_until = None;
+        self.last_rejected_position = None;
+        self.drag_hold = true;
+    }
+
+    /// Ends the drag hold; the next sample re-anchors from the provider again.
+    pub fn end_drag_hold(&mut self) {
+        self.drag_hold = false;
+    }
+
+    pub fn drag_hold(&self) -> bool {
+        self.drag_hold
+    }
+
+    /// While the user drags, a provider sample must not re-anchor the displayed position
+    /// (that is what made the thumb jump back under the pointer). Transport and playback-rate
+    /// changes are still honoured so pausing mid-drag freezes the extrapolated clock, and a
+    /// track/session change ends the hold instead of stranding it on a stale item.
+    fn apply_drag_hold(&mut self, sample: TimelineSample, rate: f64, timestamp: f64) {
+        if self.sample.is_some()
+            && !self.sample.as_ref().is_some_and(|prev| {
+                prev.identity == sample.identity && (prev.end_secs - sample.end_secs).abs() < 1e-6
+            })
+        {
+            // A different track/session means the drag no longer refers to this timeline.
+            self.sample = Some(sample);
+            self.drag_hold = false;
+            self.seek_hold_until = None;
+            self.last_rejected_position = None;
+            self.anchor_timestamp = timestamp;
+            self.rate = rate;
+            return;
+        }
+        // Keep the held anchor; only refresh identity metadata and transport state.
+        self.sample = Some(sample);
+        if !self.rate.eq(&rate) {
+            self.anchor_position = self.position_at(timestamp);
+            self.anchor_timestamp = timestamp;
+            self.rate = rate;
+        }
+    }
 }
 
 /// Free-function spelling of the contract API (`media_ext::confirm_seek`).
@@ -686,6 +750,76 @@ pub fn displayed_position(
     displayed_position_secs_f64(timeline, snap, now_secs)
         .floor()
         .max(0.0) as u64
+}
+
+/// Pointer-owned seek position while the user drags the media timeline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MediaDrag {
+    /// Track/session identity the drag belongs to; a session change clears the drag.
+    pub identity_hash: u64,
+    /// Pointer ratio in `0.0..=1.0`.
+    pub ratio: f32,
+    /// Position derived from `ratio` and the drag-start duration.
+    pub position_secs: f64,
+    /// Duration captured at drag start so the seek target is independent of provider churn.
+    pub duration_secs: f64,
+    pub started: Instant,
+}
+
+impl MediaDrag {
+    /// Clamps a pointer ratio to the captured duration and starts a drag for `identity`.
+    pub fn new(ratio: f32, duration_secs: f64, identity: &str) -> Self {
+        let mut drag = Self {
+            identity_hash: media_identity_hash(identity),
+            ratio: 0.0,
+            position_secs: 0.0,
+            duration_secs: duration_secs.max(0.0),
+            started: Instant::now(),
+        };
+        drag.update(ratio);
+        drag
+    }
+
+    /// Applies a new pointer ratio, recomputing the owned position.
+    pub fn update(&mut self, ratio: f32) {
+        self.ratio = if ratio.is_finite() {
+            ratio.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.position_secs = seek_position_secs(self.ratio, self.duration_secs);
+    }
+
+    pub fn matches(&self, identity: &str) -> bool {
+        self.identity_hash == media_identity_hash(identity)
+    }
+}
+
+/// Stable (collision-resistant enough for session identity) 64-bit hash of a media identity.
+pub fn media_identity_hash(identity: &str) -> u64 {
+    // FNV-1a: allocation-free, no hasher state in the runtime struct.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in identity.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// Fractional position the UI must show: the pointer-owned drag position while dragging,
+/// otherwise the extrapolated playback position. Clamped to the drag-start duration.
+pub fn displayed_position_with_drag(
+    timeline: &MediaTimeline,
+    snap: &MediaSessionSnapshot,
+    drag: Option<&MediaDrag>,
+    now_secs: f64,
+) -> f64 {
+    if let Some(drag) = drag
+        && drag.matches(&snap.session_identity())
+    {
+        return drag.position_secs.clamp(0.0, drag.duration_secs);
+    }
+    displayed_position_secs_f64(timeline, snap, now_secs)
 }
 
 // ---------------------------------------------------------------------------
@@ -804,6 +938,39 @@ pub fn seek_ratio(position: u64, duration: u64) -> f32 {
     } else {
         progress_ratio(position as f64, duration as f64)
     }
+}
+
+/// Shared thumb radius logic for the island timeline bar (DIP). Same 5.5 / 6.5 DIP blend
+/// as the flyout slider so hover growth is consistent across surfaces.
+pub fn island_slider_thumb_radius(hot_t: f32) -> f32 {
+    let hot_t = if hot_t.is_finite() {
+        hot_t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    5.5 + (6.5 - 5.5) * hot_t
+}
+
+/// Fractional timeline ratio for the island bar: `10.5 s / 40 s` must be `0.2625`, not a
+/// whole-second `0.25`. Non-finite/empty timelines yield `None` (bar rendered static).
+pub fn island_progress_ratio(position_secs: f64, duration_secs: f64) -> Option<f32> {
+    if !position_secs.is_finite() || !duration_secs.is_finite() || duration_secs <= 0.0 {
+        return None;
+    }
+    Some(progress_ratio(position_secs.max(0.0), duration_secs))
+}
+
+/// Pointer x (DIP, relative to the bar) → ratio using the thumb inset, matching the painter.
+pub fn island_slider_ratio_at(x: f32, width: f32, radius: f32) -> f32 {
+    let width = if width.is_finite() {
+        width.max(0.0)
+    } else {
+        0.0
+    };
+    if width <= radius * 2.0 || !x.is_finite() {
+        return 0.0;
+    }
+    ((x - radius) / (width - radius * 2.0)).clamp(0.0, 1.0)
 }
 
 /// Full media flyout: cover + tint header, C2 `SeekSlider`, transport controls, vertical volume

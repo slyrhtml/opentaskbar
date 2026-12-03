@@ -15,6 +15,20 @@ fn settings_without_animations_load_the_stock_ones() {
 }
 
 #[test]
+fn genie_is_opt_in_and_round_trips_independently_of_icon_effects() {
+    let original: DockSettings = serde_json::from_str("{}").expect("legacy settings");
+    assert!(!original.genie_effect);
+    let opted_in: DockSettings =
+        serde_json::from_str(r#"{"GenieEffect":true}"#).expect("Genie enabled");
+    assert!(opted_in.genie_effect);
+    assert_eq!(opted_in.icon_animations, original.icon_animations);
+
+    let encoded = serde_json::to_string(&opted_in).expect("serializing Genie setting");
+    let restored: DockSettings = serde_json::from_str(&encoded).expect("reloading Genie setting");
+    assert!(restored.genie_effect);
+}
+
+#[test]
 fn out_of_range_values_are_clamped_not_rejected() {
     let mut settings = DockSettings::default();
     settings.icon_animations.magnify_size = Some(5000);

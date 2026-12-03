@@ -177,6 +177,138 @@ fn side_flyout_y_is_clamped_to_work_area() {
     assert_eq!(side_flyout_y(low, 700, work(), 96), 372);
 }
 
+/// Resting Start cell of a 48 px dock on `edge`, in physical pixels.
+fn dock_cell(work: Anchor, edge: DockEdge, start: i32, dpi: u32) -> Anchor {
+    let cell = (48 * dpi / 96) as i32;
+    let gap = 8 * dpi as i32 / 96;
+    match edge {
+        DockEdge::Bottom => Anchor {
+            left: start,
+            top: work.bottom - gap - cell,
+            right: start + cell,
+            bottom: work.bottom - gap,
+        },
+        DockEdge::Left => Anchor {
+            left: work.left + gap,
+            top: start,
+            right: work.left + gap + cell,
+            bottom: start + cell,
+        },
+        DockEdge::Right => Anchor {
+            left: work.right - gap - cell,
+            top: start,
+            right: work.right - gap,
+            bottom: start + cell,
+        },
+    }
+}
+
+#[test]
+fn edge_implied_by_anchor_matches_each_dock_side() {
+    let bottom = work();
+    let left_monitor = Anchor {
+        left: -1920,
+        right: 0,
+        ..bottom
+    };
+    let right_monitor = Anchor {
+        left: 1920,
+        right: 3840,
+        ..bottom
+    };
+    for dpi in [96, 120, 144, 168] {
+        // A bottom dock's Start cell lies in the bottom band for every DPI and
+        // for a monitor left of the primary (negative coordinates).
+        for w in [bottom, left_monitor, right_monitor] {
+            assert_eq!(
+                edge_implied_by_anchor(dock_cell(w, DockEdge::Bottom, w.left + 300, dpi), w, dpi),
+                DockEdge::Bottom
+            );
+        }
+        assert_eq!(
+            edge_implied_by_anchor(dock_cell(bottom, DockEdge::Left, 400, dpi), bottom, dpi),
+            DockEdge::Left
+        );
+        assert_eq!(
+            edge_implied_by_anchor(dock_cell(bottom, DockEdge::Right, 400, dpi), bottom, dpi),
+            DockEdge::Right
+        );
+        assert_eq!(
+            edge_implied_by_anchor(
+                dock_cell(left_monitor, DockEdge::Right, 900, dpi),
+                left_monitor,
+                dpi
+            ),
+            DockEdge::Right
+        );
+    }
+    // A trailing/InWidgets Start cell still sits in the same bottom band.
+    let trailing = dock_cell(bottom, DockEdge::Bottom, bottom.right - 200, 144);
+    assert_eq!(
+        edge_implied_by_anchor(trailing, bottom, 144),
+        DockEdge::Bottom
+    );
+    // A detached anchor (no band) snaps to the nearest work-area side instead
+    // of a zero-size guess.
+    let floating = Anchor {
+        left: 1500,
+        top: 500,
+        right: 1560,
+        bottom: 540,
+    };
+    assert_eq!(
+        edge_implied_by_anchor(floating, bottom, 96),
+        DockEdge::Right
+    );
+    let floating_left = Anchor {
+        left: 200,
+        top: 500,
+        right: 260,
+        bottom: 540,
+    };
+    assert_eq!(
+        edge_implied_by_anchor(floating_left, bottom, 96),
+        DockEdge::Left
+    );
+}
+
+#[test]
+fn stale_settings_edge_is_replaced_by_the_anchor_geometry() {
+    // A dock moved left->bottom while the worker still read the old settings
+    // edge must not mirror the menu to the side.
+    let w = work();
+    let anchor = dock_cell(w, DockEdge::Bottom, 1200, 96);
+    assert_eq!(
+        consistent_edge(DockEdge::Left, anchor, w, 96),
+        DockEdge::Bottom
+    );
+    // Consistent inputs are preserved exactly (behaviour unchanged).
+    assert_eq!(
+        consistent_edge(DockEdge::Bottom, anchor, w, 96),
+        DockEdge::Bottom
+    );
+    let side = dock_cell(w, DockEdge::Left, 600, 144);
+    assert_eq!(
+        consistent_edge(DockEdge::Left, side, w, 144),
+        DockEdge::Left
+    );
+}
+
+#[test]
+fn cached_canvas_fast_path_rejects_discrete_start_windows() {
+    // BUG-02: the cached panel origin only matches a monitor-sized canvas; a
+    // discrete Start popup must go through the measured placement pass.
+    assert!(fast_canvas_eligible(is_full_screen_canvas(
+        1920,
+        work().width()
+    )));
+    assert!(!fast_canvas_eligible(is_full_screen_canvas(
+        640,
+        work().width()
+    )));
+    assert!(!fast_canvas_eligible(false));
+}
+
 #[test]
 fn anchor_and_hwnd_validation_reject_degenerate_inputs() {
     assert!(!Anchor::default().is_valid());

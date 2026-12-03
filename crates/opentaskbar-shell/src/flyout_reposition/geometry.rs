@@ -13,6 +13,58 @@ fn clamp(value: i32, min: i32, max: i32) -> i32 {
     value.clamp(min, max)
 }
 
+/// Work-area band (physical pixels) an edge dock's Start button can occupy.
+/// Wide enough to cover the dock thickness plus magnification/tooltip headroom
+/// at any supported DPI, and to absorb a work-area padding difference between
+/// the settings file and the live app.
+fn edge_band(dpi: u32) -> i32 {
+    scale_px(96, dpi)
+}
+
+/// Edge implied by the anchor geometry when the configured edge disagrees.
+///
+/// The worker's `edge` comes from the settings file while the anchor comes from
+/// the live app, so a stale settings read after a dock-position change could
+/// mirror the menu to the wrong side. An anchor inside the bottom band of the
+/// work area means a bottom dock, likewise for the left/right bands; otherwise
+/// the button is snapped to the nearest work-area side. Ties between bands are
+/// resolved bottom, left, right, top so the result is deterministic.
+#[must_use]
+pub fn edge_implied_by_anchor(anchor: Anchor, work: Anchor, dpi: u32) -> DockEdge {
+    let band = edge_band(dpi);
+    let center_x = i32::midpoint(anchor.left, anchor.right);
+    let nearest = [
+        (work.bottom.saturating_sub(anchor.bottom), 0u8),
+        (anchor.left.saturating_sub(work.left), 1),
+        (work.right.saturating_sub(anchor.right), 2),
+        (anchor.top.saturating_sub(work.top), 3),
+    ]
+    .into_iter()
+    .filter(|(distance, _)| *distance <= band)
+    .min_by_key(|(distance, side)| (*distance, *side))
+    .map(|(_, side)| side);
+    match nearest {
+        Some(0 | 3) => DockEdge::Bottom,
+        Some(1) => DockEdge::Left,
+        Some(2) => DockEdge::Right,
+        // Outside every band: snap to the nearest work-area side by position. A
+        // button hugging the top or bottom work-area edge still means a bottom
+        // dock; otherwise the nearer horizontal half decides the side.
+        _ => {
+            let inset = scale_px(3, dpi).max(1);
+            let at_vertical_edge = anchor.top <= work.top.saturating_add(inset)
+                || anchor.bottom >= work.bottom.saturating_sub(inset);
+            if at_vertical_edge {
+                DockEdge::Bottom
+            } else if center_x.saturating_sub(work.left) <= work.right.saturating_sub(center_x) {
+                DockEdge::Left
+            } else {
+                DockEdge::Right
+            }
+        }
+    }
+}
+
 fn scale_px(dips: i32, dpi: u32) -> i32 {
     (f64::from(dips) * f64::from(dpi.max(1)) / 96.0).round() as i32
 }

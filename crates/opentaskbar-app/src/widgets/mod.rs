@@ -72,7 +72,7 @@ pub use focus_break::{
 pub use hover::{HOVER_INTENT_MS, HoverChange, HoverPhase, SUPPRESS_MS, WidgetHoverCoordinator};
 #[allow(unused_imports)]
 pub use media_ext::{
-    AudioAppSession, MediaDetails, MediaTimeline, TimelineSample, confirm_seek,
+    AudioAppSession, MediaDetails, MediaDrag, MediaTimeline, TimelineSample, confirm_seek,
     format_time as format_media_time, get_details as get_media_details, playing_glyph, seek_ratio,
     volume_from_wheel, volume_from_wheel_step,
 };

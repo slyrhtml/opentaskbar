@@ -315,6 +315,7 @@
     "AnimRepeat": "Repetições",
     "AnimLoop": "Repetir enquanto o mouse estiver em cima",
     "AnimResetAll": "Redefinir todas as animações",
+    "AnimGenieEffect": "Transição de janelas Genie",
     "General": "Geral",
     "Appearance": "Aparência",
     "PreviewFlyout": "Pré-visualizar painel",
@@ -463,7 +464,7 @@
     "MirrorMainDock": "Espelhar o dock principal",
     "MirrorMainDockDescription": "Usa o layout, os aplicativos fixados e os widgets do dock principal em outras telas.",
     "RevealDockOnWinKey": "Mostrar o dock ao pressionar a tecla Windows",
-    "RevealDockOnWinKeyDescription": "Mostra imediatamente o dock oculto automaticamente ao tocar na tecla Windows.",
+    "RevealDockOnWinKeyDescription": "Mostra imediatamente o dock ao tocar na tecla Windows quando ele está oculto pelo modo de ocultar automaticamente ou por um aplicativo em tela cheia.",
     "SecondaryAppsDescription": "Escolha quais janelas abertas aparecem nos docks secundários.",
     "SecondaryAppsCurrent": "Apenas janelas nesta tela",
     "SecondaryAppsAll": "Todas as janelas abertas",
@@ -814,7 +815,8 @@
     "DisplayIslandWidgetsDesc": "Escolha onde os widgets ativos aparecem sem perder as posições salvas.",
     "DisplayOpenSettings": "Gerenciar telas",
     "DisplaySingleMonitorHint": "Uma tela conectada. As opções de várias telas são habilitadas ao conectar outro monitor.",
-    "DisplayDisconnectedNote": "A tela principal salva ({0}) está desconectada. Usando a tela primária até reconectar."
+    "DisplayDisconnectedNote": "A tela principal salva ({0}) está desconectada. Usando a tela primária até reconectar.",
+    "AppGroupDefaultName": "Grupo {0}"
   },
   "widgets": {
     "AiUsageCompact": "Uso de IA compacto",
@@ -1177,7 +1179,9 @@
     "WidgetApprovalRequired": "Aprovação necessária",
     "WidgetCountEmpty": "Vazio",
     "AiUsageUnknownProvider": "Provedor de IA desconhecido",
-    "IslandGapLabel": "Espaçamento entre ilhas"
+    "IslandGapLabel": "Espaçamento entre ilhas",
+    "HudNumLockOn": "Num Lock ATIVADO",
+    "HudNumLockOff": "Num Lock DESATIVADO"
   },
   "common": {
     "SearchButtonColor": "Cor do ícone de pesquisa",
@@ -1382,7 +1386,10 @@
     "SearchSectionAiAgentMonitor": "Monitor do agente de IA",
     "SearchSectionBehaviorDisplays": "Comportamento e telas",
     "SearchSectionMotion": "Movimento",
-    "SearchSectionLayoutDimensions": "Layout e dimensões"
+    "SearchSectionLayoutDimensions": "Layout e dimensões",
+    "ErrorPinAppUnavailable": "Não foi possível fixar o aplicativo. O executável ou atalho não está disponível.",
+    "ErrorPinBackgroundTargetEmpty": "Não foi possível fixar o aplicativo em segundo plano. O destino de fixação está vazio.",
+    "ErrorSaveDockPin": "Não foi possível salvar a fixação no dock. Verifique se a pasta de configurações permite gravação e tente novamente."
   },
   "telemetry": {
     "StorageFree": "{0} GiB livres",

@@ -941,7 +941,11 @@ impl WidgetRuntime {
                             }),
                             true,
                         ),
-                        act("add_1m", "+1m", false),
+                        act(
+                            "add_1m",
+                            format!("+{}", loc::t_fmt("CountdownMinutesShort", &["1"])),
+                            false,
+                        ),
                         act("reset", loc::t("Reset"), false),
                     ],
                 )
@@ -1096,7 +1100,13 @@ impl WidgetRuntime {
                 {
                     rows.push(row(
                         loc::t("Battery"),
-                        format!("{}h {}m", secs / 3600, (secs % 3600) / 60),
+                        loc::t_fmt(
+                            "StatsUptimeHoursFormat",
+                            &[
+                                &(secs / 3600).to_string(),
+                                &format!("{:02}", (secs % 3600) / 60),
+                            ],
+                        ),
                         None,
                     ));
                 }

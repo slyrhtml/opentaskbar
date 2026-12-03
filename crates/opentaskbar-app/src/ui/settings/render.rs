@@ -193,7 +193,8 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dark = self.resolve_is_dark();
         self.sync_settings_glass(window);
-        let t = UiTheme::for_settings_background(is_dark, self.settings.settings_background);
+        let t = UiTheme::for_settings_background(is_dark, self.settings.settings_background)
+            .with_focus_visible(current_focus_modality(window, cx) == InputModality::Keyboard);
         // Outer chrome: 8 DIP rounded surface on Windows 11 (matching DWMWCP_ROUND and the
         // SpatialGlassHost clip), square on Windows 10. Exactly one crisp border: the glass
         // host's optical rim when it is active, otherwise a GPUI border on the root.
@@ -403,11 +404,13 @@ impl Render for SettingsView {
                             widgets::custom_widgets::manifest_hash,
                         );
                     }
-                    let columns = if content_width < px(WIDGET_COLUMNS_BREAKPOINT) {
-                        1
-                    } else {
-                        2
-                    };
+                    let effective_content_width = (f32::from(content_width)
+                        - root_border_width.unwrap_or(0.0) * 2.0)
+                        .max(0.0);
+                    let columns = crate::ui::settings::pages::widgets::widget_grid_columns(
+                        effective_content_width,
+                        fonts::scaled_size(1.0),
+                    );
                     self.render_widgets(&t, is_dark, columns, window, cx)
                 }
                 SettingsPage::DynamicIsland => self.render_dynamic_island(&t, cx),
@@ -677,70 +680,70 @@ impl Render for SettingsView {
         };
 
         let clear_hover = t.surface_hover;
-        let mut search_inner = div()
-            .id("settings-search-field")
-            .track_focus(&self.search_focus)
-            .tab_index(0)
-            .w(px(230.0))
-            .max_w(px(280.0))
-            .h(px(26.0))
-            .flex()
-            .items_center()
-            .gap(px(7.0))
-            .px(px(9.0))
-            .rounded(px(7.0))
-            .bg(rgba(t.surface))
-            .border_1()
-            .border_color(rgba(if search_focused {
-                t.line_strong
-            } else {
-                t.border
-            }))
-            .cursor_text()
-            .focus({
-                let ring = t.line_strong;
-                move |style| style.border_color(rgba(ring))
-            })
-            .on_click(cx.listener(|this: &mut Self, _, window, cx| {
-                this.search_focus.focus(window);
-                cx.notify();
-            }))
-            .on_key_down(
-                cx.listener(|this: &mut Self, event: &KeyDownEvent, window, cx| {
-                    if !this.search_focus.is_focused(window) {
-                        return;
-                    }
-                    if this.handle_text_field_key_down(ActiveTextField::Search, event, cx) {
+        let mut search_inner = apply_focus_ring(
+            div()
+                .id("settings-search-field")
+                .track_focus(&self.search_focus)
+                .tab_index(0)
+                .w(px(230.0))
+                .max_w(px(280.0))
+                .h(px(26.0))
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .px(px(9.0))
+                .rounded(px(7.0))
+                .bg(rgba(t.surface))
+                .border_1()
+                .border_color(rgba(if search_focused {
+                    t.focus_indicator
+                } else {
+                    t.border
+                }))
+                .cursor_text(),
+            &t,
+            FocusPolicy::Always,
+        )
+        .on_click(cx.listener(|this: &mut Self, _, window, cx| {
+            this.search_focus.focus(window);
+            cx.notify();
+        }))
+        .on_key_down(
+            cx.listener(|this: &mut Self, event: &KeyDownEvent, window, cx| {
+                if !this.search_focus.is_focused(window) {
+                    return;
+                }
+                if this.handle_text_field_key_down(ActiveTextField::Search, event, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "escape" => {
+                        this.clear_search();
+                        this.highlight_row = None;
+                        this.scroll_anchor = None;
+                        this.focus.focus(window);
+                        cx.notify();
                         cx.stop_propagation();
-                        return;
                     }
-                    match event.keystroke.key.as_str() {
-                        "escape" => {
-                            this.clear_search();
-                            this.highlight_row = None;
-                            this.scroll_anchor = None;
-                            this.focus.focus(window);
-                            cx.notify();
-                            cx.stop_propagation();
+                    "enter" => {
+                        if let Some(entry) = settings_search::search(
+                            &settings_search::catalog(),
+                            this.search_text.trim(),
+                        )
+                        .first()
+                        .cloned()
+                        {
+                            this.open_search_result((*entry).clone(), cx);
                         }
-                        "enter" => {
-                            if let Some(entry) = settings_search::search(
-                                &settings_search::catalog(),
-                                this.search_text.trim(),
-                            )
-                            .first()
-                            .cloned()
-                            {
-                                this.open_search_result((*entry).clone(), cx);
-                            }
-                            cx.stop_propagation();
-                        }
-                        _ => {}
+                        cx.stop_propagation();
                     }
-                }),
-            )
-            .child(icon_glyph("\u{E721}", 13.0, t.text_secondary))
-            .child(search_value);
+                    _ => {}
+                }
+            }),
+        )
+        .child(icon_glyph("\u{E721}", 13.0, t.text_secondary))
+        .child(search_value);
 
         if !self.search_text.is_empty() {
             search_inner = search_inner.child(
@@ -864,8 +867,18 @@ impl Render for SettingsView {
             .id("settings")
             .track_focus(&self.focus)
             .tab_group()
-            .on_action(|_: &TabNext, window, _| window.focus_next())
-            .on_action(|_: &TabPrevious, window, _| window.focus_prev())
+            .on_action(cx.listener(|_, _: &TabNext, window, cx| {
+                let _ =
+                    set_window_focus_modality(window_id_u64(window), InputModality::Keyboard, cx);
+                window.focus_next();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|_, _: &TabPrevious, window, cx| {
+                let _ =
+                    set_window_focus_modality(window_id_u64(window), InputModality::Keyboard, cx);
+                window.focus_prev();
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &CloseWidgetPanel, window, cx| {
                 this.open_dropdown = None;
                 this.brush_picker_open = false;
@@ -942,6 +955,7 @@ impl Render for SettingsView {
             .when(brush_overlay.is_some(), |root| {
                 root.child(brush_overlay.unwrap())
             })
+            .child(FocusModalityObserver)
     }
 }
 

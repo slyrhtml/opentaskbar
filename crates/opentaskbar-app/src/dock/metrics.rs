@@ -133,11 +133,13 @@ pub fn is_sizing_only_change(current: &DockSettings, next: &DockSettings) -> boo
 
 /// `true` when only the icon animation settings differ, which need no rebuild.
 pub fn is_animation_only_change(current: &DockSettings, next: &DockSettings) -> bool {
-    if current.icon_animations == next.icon_animations {
+    if current.icon_animations == next.icon_animations && current.genie_effect == next.genie_effect
+    {
         return false;
     }
     let mut probe = current.clone();
     probe.icon_animations = next.icon_animations;
+    probe.genie_effect = next.genie_effect;
     probe == *next
 }
 
