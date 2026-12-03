@@ -71,6 +71,8 @@
     "SectionSmartTools": "Розумне захоплення та OCR",
     "SettingsSearchResultLocation": "{0} · {1}",
     "SettingsSaveErrorWithReason": "{0} — {1}",
+    "SettingsStartClean": "Почати заново",
+    "SettingsFileUnreadableReason": "Не вдалося прочитати файл налаштувань ({0}). Збереження призупинено для його захисту.",
     "ClockAm": "AM",
     "ClockPm": "PM",
     "SearchLabelNotificationDuration": "Тривалість сповіщень",

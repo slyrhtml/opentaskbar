@@ -726,38 +726,91 @@ pub fn try_load_from(path: &Path) -> io::Result<DockSettings> {
     }
 }
 
-/// Loads settings from `path`. Corrupt JSON and settings that fail the `IsValid()` rules both
-/// fall back to defaults and leave a timestamped backup of the rejected file behind.
-pub fn load_from(path: &Path) -> DockSettings {
+/// How an existing settings file was recovered when it could not be used.
+///
+/// A rejected file is only readable as defaults for the current session. Overwriting it
+/// with those defaults would silently discard every setting (and the unknown `extra`
+/// keys) the user still has on disk, so callers that persist settings must first back
+/// the file up instead of replacing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnreadableSettings {
+    /// The file exists but is not valid JSON.
+    Corrupt,
+    /// The file parsed but no longer satisfies the `validate()` contract.
+    Invalid,
+    /// The file exists but could not be read at all (lock, permissions, I/O).
+    Unreadable,
+}
+
+impl UnreadableSettings {
+    /// Reason suffix used for diagnostics and the Settings save banner.
+    #[must_use]
+    pub const fn kind(self) -> &'static str {
+        match self {
+            Self::Corrupt => "corrupt",
+            Self::Invalid => "invalid",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// Result of [`load_with_recovery`]: the settings to run with plus, when the file on disk
+/// could not be used, the recovery state that protects it from being overwritten.
+#[derive(Clone, Debug)]
+pub struct LoadedSettings {
+    pub settings: DockSettings,
+    pub unreadable: Option<UnreadableSettings>,
+}
+
+/// Loads settings and reports whether the on-disk file was rejected.
+///
+/// `NotFound` is the normal first-run state and returns `unreadable = None`. Every other
+/// failure falls back to defaults exactly like [`load_from`] but records why, so the
+/// writer can back the original file up before it is replaced.
+#[must_use]
+pub fn load_with_recovery(path: &Path) -> LoadedSettings {
     match try_load_from(path) {
-        Ok(settings) => settings,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => DockSettings::default(),
+        Ok(settings) => LoadedSettings {
+            settings,
+            unreadable: None,
+        },
+        Err(err) if err.kind() == io::ErrorKind::NotFound => LoadedSettings {
+            settings: DockSettings::default(),
+            unreadable: None,
+        },
         Err(err) if err.kind() == io::ErrorKind::InvalidData => {
-            let message = err.to_string();
-            if message.starts_with("invalid settings rejected") {
-                crate::log::warn(format!(
-                    "settings: {message}; using defaults from {}",
-                    path.display()
-                ));
-                crate::log::report_error("ErrorDockSettingsInvalid", &[]);
-            } else {
-                crate::log::warn(format!(
-                    "settings: {message}; using defaults from {}",
-                    path.display()
-                ));
-                crate::log::report_error("ErrorDockSettingsRead", &[]);
-            }
+            let corrupt = !err.to_string().starts_with("invalid settings rejected");
+            crate::log::warn(format!(
+                "settings: {err}; using defaults from {}",
+                path.display()
+            ));
             backup_invalid_settings(path);
-            DockSettings::default()
+            LoadedSettings {
+                settings: DockSettings::default(),
+                unreadable: Some(if corrupt {
+                    UnreadableSettings::Corrupt
+                } else {
+                    UnreadableSettings::Invalid
+                }),
+            }
         }
         Err(err) => {
             crate::log::warn(format!(
                 "settings: failed to read {} ({err}); using defaults",
                 path.display()
             ));
-            DockSettings::default()
+            LoadedSettings {
+                settings: DockSettings::default(),
+                unreadable: Some(UnreadableSettings::Unreadable),
+            }
         }
     }
+}
+
+/// Loads settings from `path`. Corrupt JSON and settings that fail the `IsValid()` rules both
+/// fall back to defaults and leave a timestamped backup of the rejected file behind.
+pub fn load_from(path: &Path) -> DockSettings {
+    load_with_recovery(path).settings
 }
 
 /// Writes the six reference-facing alias keys next to their Rust canonical keys so a settings.json
@@ -966,6 +1019,39 @@ pub fn save_to(path: &Path, settings: &DockSettings) -> std::io::Result<()> {
             path.display()
         ));
     })
+}
+
+/// Writes settings only when the on-disk file is absent or still readable.
+///
+/// A session that ran on defaults because the file was rejected must not replace it:
+/// the defaults would erase every stored preference and the unknown `extra` keys.
+/// Use [`overwrite_rejected_settings`] for the explicit user decision to replace a
+/// rejected file; that path keeps a backup first.
+pub fn save_preserving_unreadable(path: &Path, settings: &DockSettings) -> std::io::Result<()> {
+    match try_load_from(path) {
+        Ok(_) => {}
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "settings file is unreadable; refusing to overwrite it",
+            ));
+        }
+    }
+    save_to(path, settings)
+}
+
+/// Replaces a rejected settings file after copying it to a timestamped `*.replaced-*`
+/// backup, for the explicit "discard the broken file and start clean" decision.
+pub fn overwrite_rejected_settings(path: &Path, settings: &DockSettings) -> std::io::Result<()> {
+    if path.exists() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let backup = path.with_file_name(format!("settings.json.replaced-{stamp}"));
+        let _ = fs::copy(path, backup);
+    }
+    save_to(path, settings)
 }
 
 /// Merges the edits made between `baseline` and `edited` onto a newer `latest`

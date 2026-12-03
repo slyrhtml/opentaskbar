@@ -71,6 +71,8 @@
     "SectionSmartTools": "스마트 캡처 및 OCR",
     "SettingsSearchResultLocation": "{0} · {1}",
     "SettingsSaveErrorWithReason": "{0} — {1}",
+    "SettingsStartClean": "처음부터 시작",
+    "SettingsFileUnreadableReason": "설정 파일을 읽을 수 없습니다({0}). 보호를 위해 저장이 일시 중지되었습니다.",
     "ClockAm": "오전",
     "ClockPm": "오후",
     "SearchLabelNotificationDuration": "알림 표시 시간",

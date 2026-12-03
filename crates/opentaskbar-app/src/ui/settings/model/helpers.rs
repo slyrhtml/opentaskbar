@@ -786,6 +786,10 @@ pub struct SettingsView {
     /// and consumed once `ScrollAnchor::scroll_to` has been scheduled.
     pub scroll_anchor: Option<ScrollAnchor>,
     pub save_error: Option<String>,
+    /// Set when the settings file was rejected at load time. Saving would replace the
+    /// recoverable original with defaults, so writes stay blocked until the user
+    /// explicitly discards it with "Start clean".
+    pub settings_unreadable: Option<opentaskbar_core::settings::UnreadableSettings>,
     /// Cached installed Windows font families for the in-app searchable font dropdown.
     pub installed_fonts: Vec<String>,
     pub font_picker: SearchableDropdownState,

@@ -740,6 +740,9 @@ pub struct DockState {
     /// merge their edits onto the file's current state against this baseline, so edits
     /// another window persisted in the meantime are not overwritten.
     pub(crate) settings_baseline: DockSettings,
+    /// Set when the settings file was rejected at load time. The dock then runs on
+    /// defaults for the session and refuses to write them over the recoverable file.
+    pub(crate) settings_unreadable: Option<opentaskbar_core::settings::UnreadableSettings>,
     /// Sanitized once per settings snapshot; animation frames only read this copy.
     pub(crate) icon_animations: opentaskbar_core::settings::IconAnimationSettings,
     pub(super) genie: Option<super::genie::Transition>,
@@ -1334,6 +1337,7 @@ impl DockState {
             reload_msg,
             settings,
             settings_baseline,
+            settings_unreadable: None,
             icon_animations,
             genie: None,
             effective,

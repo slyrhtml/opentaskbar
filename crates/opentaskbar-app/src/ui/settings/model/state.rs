@@ -41,6 +41,15 @@ fn write_settings_change(
 
 impl SettingsView {
     pub(crate) fn new(settings: DockSettings, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new_with_recovery(settings, None, window, cx)
+    }
+
+    pub(crate) fn new_with_recovery(
+        settings: DockSettings,
+        settings_unreadable: Option<opentaskbar_core::settings::UnreadableSettings>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         fonts::apply_settings(&settings);
         sync_from_settings(&settings);
         let focus = cx.focus_handle();
@@ -157,6 +166,7 @@ impl SettingsView {
             highlight_row: deep_link_widget.map(|id| format!("widget-{id}")),
             scroll_anchor,
             save_error: None,
+            settings_unreadable,
             installed_fonts,
             font_picker: SearchableDropdownState::new(),
             font_picker_focus: cx.focus_handle(),
@@ -588,6 +598,13 @@ impl SettingsView {
 
     pub(crate) fn save_settings(&mut self, cx: &mut Context<Self>) {
         self.save_pending = false;
+        if let Some(reason) = self.settings_unreadable {
+            // The session runs on defaults; writing them would erase the recoverable
+            // file. Surface the reason and keep blocking until "Start clean".
+            self.save_error = Some(loc::t_fmt("SettingsFileUnreadableReason", &[reason.kind()]));
+            cx.notify();
+            return;
+        }
         let result = write_settings_change(
             &settings::settings_path(),
             &self.saved_settings,
@@ -609,6 +626,11 @@ impl SettingsView {
         replacement: DockSettings,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(reason) = self.settings_unreadable {
+            self.save_error = Some(loc::t_fmt("SettingsFileUnreadableReason", &[reason.kind()]));
+            cx.notify();
+            return false;
+        }
         match write_settings_change(
             &settings::settings_path(),
             &self.saved_settings,
@@ -624,6 +646,24 @@ impl SettingsView {
                 self.report_save_error(err, cx);
                 false
             }
+        }
+    }
+
+    /// Explicit user decision to discard a rejected settings file. The original is
+    /// copied to a timestamped backup first, then the in-memory defaults replace it
+    /// and normal saving resumes.
+    pub(crate) fn overwrite_rejected_settings(&mut self, cx: &mut Context<Self>) {
+        let path = settings::settings_path();
+        self.save_pending = false;
+        match settings::overwrite_rejected_settings(&path, &self.settings) {
+            Ok(()) => {
+                self.settings_unreadable = None;
+                self.save_error = None;
+                self.saved_settings = self.settings.clone();
+                notify_docks_reload();
+                cx.notify();
+            }
+            Err(err) => self.report_save_error(err, cx),
         }
     }
 

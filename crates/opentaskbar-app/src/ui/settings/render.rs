@@ -629,10 +629,27 @@ impl Render for SettingsView {
                         .bg(rgba(t.destructive_soft))
                         .text_color(rgba(t.destructive))
                         .text_size(px(fonts::scaled_size(13.0)))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
                         .child(loc::t_fmt(
                             "SettingsSaveErrorWithReason",
                             &[&loc::t("SettingsSaveError"), &reason],
-                        )),
+                        ))
+                        // A rejected file blocks saving for the session. The only way
+                        // out is an explicit decision that backs the original up.
+                        .when(self.settings_unreadable.is_some(), |bar| {
+                            bar.child(button(
+                                "btn-settings-start-clean",
+                                &t,
+                                loc::t("SettingsStartClean"),
+                                ButtonVariant::Secondary,
+                                cx.listener(|this, _, _, cx| {
+                                    this.overwrite_rejected_settings(cx);
+                                }),
+                            ))
+                        }),
                 )
             })
             .child(scroll_wrap);

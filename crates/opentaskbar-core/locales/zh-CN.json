@@ -71,6 +71,8 @@
     "SectionSmartTools": "智能捕获与 OCR",
     "SettingsSearchResultLocation": "{0} · {1}",
     "SettingsSaveErrorWithReason": "{0} — {1}",
+    "SettingsStartClean": "从零开始",
+    "SettingsFileUnreadableReason": "无法读取您的设置文件（{0}）。为保护该文件，保存已暂停。",
     "ClockAm": "AM",
     "ClockPm": "PM",
     "SearchLabelNotificationDuration": "通知显示时长",

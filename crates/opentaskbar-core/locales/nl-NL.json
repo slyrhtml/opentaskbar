@@ -71,6 +71,8 @@
     "SectionSmartTools": "Slim vastleggen en OCR",
     "SettingsSearchResultLocation": "{0} · {1}",
     "SettingsSaveErrorWithReason": "{0} — {1}",
+    "SettingsStartClean": "Opnieuw beginnen",
+    "SettingsFileUnreadableReason": "Je instellingenbestand kon niet worden gelezen ({0}). Opslaan is gepauzeerd om het te beschermen.",
     "ClockAm": "AM",
     "ClockPm": "PM",
     "SearchLabelNotificationDuration": "Meldingsduur",

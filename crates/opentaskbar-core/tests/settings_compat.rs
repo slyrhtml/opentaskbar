@@ -1305,3 +1305,85 @@ fn merged_write_without_concurrent_change_equals_the_edit() {
             .unwrap();
     assert_eq!(merged, edited);
 }
+
+#[test]
+fn corrupt_settings_load_reports_recovery_and_keeps_the_file_when_saving() {
+    // R2: a corrupt file must not be replaced by the in-session defaults, or every
+    // stored preference (and the unknown `extra` keys) is lost.
+    let (dir, path) = temp_settings("corrupt-protect");
+    fs::write(&path, "{ this is not json").unwrap();
+    let loaded = opentaskbar_core::settings::load_with_recovery(&path);
+    assert_eq!(
+        loaded.unreadable,
+        Some(opentaskbar_core::settings::UnreadableSettings::Corrupt)
+    );
+    assert_eq!(loaded.settings, DockSettings::default());
+    // The rejected bytes stay in place.
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{ this is not json");
+
+    let mut edited = loaded.settings.clone();
+    edited.theme = AppTheme::Dark;
+    let refused = opentaskbar_core::settings::save_preserving_unreadable(&path, &edited);
+    assert!(refused.is_err(), "saving over a rejected file must fail");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "{ this is not json",
+        "the rejected file must survive a refused save"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn missing_settings_is_a_clean_first_run_not_a_recovery() {
+    let (dir, path) = temp_settings("first-run");
+    let loaded = opentaskbar_core::settings::load_with_recovery(&path);
+    assert_eq!(loaded.unreadable, None);
+    assert_eq!(loaded.settings, DockSettings::default());
+    // A first run may write normally.
+    let mut first = loaded.settings.clone();
+    first.theme = AppTheme::Dark;
+    opentaskbar_core::settings::save_preserving_unreadable(&path, &first).unwrap();
+    assert_eq!(load_from(&path).theme, AppTheme::Dark);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn explicit_overwrite_backs_up_the_rejected_file() {
+    let (dir, path) = temp_settings("explicit-overwrite");
+    fs::write(&path, "{ this is not json").unwrap();
+    let clean = DockSettings {
+        theme: AppTheme::Dark,
+        ..DockSettings::default()
+    };
+    opentaskbar_core::settings::overwrite_rejected_settings(&path, &clean).unwrap();
+    assert_eq!(load_from(&path).theme, AppTheme::Dark);
+    let backups: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("settings.json.replaced-")
+        })
+        .collect();
+    assert_eq!(backups.len(), 1, "the rejected file must be backed up");
+    assert_eq!(
+        fs::read_to_string(backups[0].path()).unwrap(),
+        "{ this is not json"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn invalid_settings_recovery_is_distinct_from_corrupt_json() {
+    let (dir, path) = temp_settings("invalid-kind");
+    // Parses as JSON, but fails the validate() contract (duplicate pin entries).
+    fs::write(&path, r#"{"PinOrder": ["a.exe", "A.EXE"]}"#).unwrap();
+    let loaded = opentaskbar_core::settings::load_with_recovery(&path);
+    assert_eq!(
+        loaded.unreadable,
+        Some(opentaskbar_core::settings::UnreadableSettings::Invalid)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

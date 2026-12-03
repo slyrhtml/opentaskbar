@@ -71,6 +71,8 @@
     "SectionSmartTools": "Capture intelligente et OCR",
     "SettingsSearchResultLocation": "{0} · {1}",
     "SettingsSaveErrorWithReason": "{0} — {1}",
+    "SettingsStartClean": "Repartir de zéro",
+    "SettingsFileUnreadableReason": "Votre fichier de paramètres est illisible ({0}). L'enregistrement est suspendu pour le protéger.",
     "ClockAm": "AM",
     "ClockPm": "PM",
     "SearchLabelNotificationDuration": "Durée des notifications",

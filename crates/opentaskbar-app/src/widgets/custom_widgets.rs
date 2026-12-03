@@ -44,7 +44,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use opentaskbar_core::i18n as loc;
 use opentaskbar_core::paths;
-use opentaskbar_core::settings::{DockSettings, load_from, save_to, settings_path};
+use opentaskbar_core::settings::{DockSettings, save_to, settings_path, try_load_from};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
@@ -1676,7 +1676,12 @@ fn apply_action(id: &str, value: &Value) {
             let Some(key) = value.get("key").and_then(Value::as_str) else {
                 return;
             };
-            let mut settings = load_from(&settings_path());
+            // Read the current file explicitly: a rejected file would otherwise be
+            // rebuilt from defaults and the toggle would erase the user's settings.
+            let Ok(mut settings) = try_load_from(&settings_path()) else {
+                opentaskbar_core::log::warn("toggleSetting ignored: settings file is unreadable");
+                return;
+            };
             if let Ok(mut root) = serde_json::to_value(&settings) {
                 root[key] = Value::Bool(
                     root.get(key)

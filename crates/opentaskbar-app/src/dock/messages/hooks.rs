@@ -290,7 +290,16 @@ impl DockState {
             return;
         }
         let settings_path = settings::settings_path();
-        let mut next = settings::load_from(&settings_path);
+        // Pinning edits the on-disk file; a rejected file must not be rebuilt from
+        // defaults, so the pin is refused instead of saving over it.
+        let mut next = match settings::try_load_from(&settings_path) {
+            Ok(next) => next,
+            Err(err) => {
+                opentaskbar_core::log::error(format!("Could not read settings for pin: {err}"));
+                tray::show_action_error(self.hwnd, &loc::t("ErrorSaveDockPin"));
+                return;
+            }
+        };
         // Pinning changes persistence, not visual placement. Capture the current
         // mixed order before changing the backing slot's identity.
         let cells = self.movable_content_cells();
@@ -352,7 +361,16 @@ impl DockState {
             tray::show_action_error(self.hwnd, &loc::t("ErrorPinBackgroundTargetEmpty"));
             return;
         }
-        let mut next = settings::load_from(&settings::settings_path());
+        let mut next = match settings::try_load_from(&settings::settings_path()) {
+            Ok(next) => next,
+            Err(err) => {
+                opentaskbar_core::log::error(format!(
+                    "Could not read settings for background pin: {err}"
+                ));
+                tray::show_action_error(self.hwnd, &loc::t("ErrorSaveDockPin"));
+                return;
+            }
+        };
         update_background_pin(&mut next, path, pinned);
         self.save_pin_change(&next);
     }

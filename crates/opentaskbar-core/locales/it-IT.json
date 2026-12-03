@@ -71,6 +71,8 @@
     "SectionSmartTools": "Acquisizione intelligente e OCR",
     "SettingsSearchResultLocation": "{0} · {1}",
     "SettingsSaveErrorWithReason": "{0} — {1}",
+    "SettingsStartClean": "Ricomincia da zero",
+    "SettingsFileUnreadableReason": "Impossibile leggere il file delle impostazioni ({0}). Il salvataggio è sospeso per proteggerlo.",
     "ClockAm": "AM",
     "ClockPm": "PM",
     "SearchLabelNotificationDuration": "Durata delle notifiche",

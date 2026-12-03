@@ -71,6 +71,8 @@
     "SectionSmartTools": "Умный захват и OCR",
     "SettingsSearchResultLocation": "{0} · {1}",
     "SettingsSaveErrorWithReason": "{0} — {1}",
+    "SettingsStartClean": "Начать заново",
+    "SettingsFileUnreadableReason": "Не удалось прочитать файл настроек ({0}). Сохранение приостановлено для его защиты.",
     "ClockAm": "AM",
     "ClockPm": "PM",
     "SearchLabelNotificationDuration": "Длительность уведомлений",

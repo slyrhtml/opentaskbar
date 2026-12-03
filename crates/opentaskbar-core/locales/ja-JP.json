@@ -71,6 +71,8 @@
     "SectionSmartTools": "スマートキャプチャとOCR",
     "SettingsSearchResultLocation": "{0} · {1}",
     "SettingsSaveErrorWithReason": "{0} — {1}",
+    "SettingsStartClean": "最初からやり直す",
+    "SettingsFileUnreadableReason": "設定ファイルを読み込めませんでした（{0}）。保護のため保存を停止しています。",
     "ClockAm": "午前",
     "ClockPm": "午後",
     "SearchLabelNotificationDuration": "通知の表示時間",

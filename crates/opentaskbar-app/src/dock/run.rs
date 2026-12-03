@@ -1001,8 +1001,15 @@ pub fn run(mut settings: DockSettings) {
     REBUILD_DOCKS.store(false, Ordering::SeqCst);
     // The snapshot `run` was started with is the dock's merge baseline until the first
     // write; reconcile it with the file once so startup writes never clobber a newer edit.
-    let settings_baseline =
-        settings::try_load_from(&settings::settings_path()).unwrap_or_else(|_| settings.clone());
+    // A rejected file keeps the dock on its defaults for the session and flags writes
+    // as blocked, so the recoverable original is never replaced.
+    let startup_load = settings::load_with_recovery(&settings::settings_path());
+    let settings_unreadable = startup_load.unreadable;
+    let settings_baseline = if settings_unreadable.is_some() {
+        startup_load.settings
+    } else {
+        settings::try_load_from(&settings::settings_path()).unwrap_or_else(|_| settings.clone())
+    };
     // Omit WS_EX_NOACTIVATE so WM_MOUSEACTIVATE can selectively return
     // MA_ACTIVATE when clicking an app icon over an open Windows Start/Search
     // flyout (natively light-dismissing it and granting SetForegroundWindow
@@ -1018,8 +1025,15 @@ pub fn run(mut settings: DockSettings) {
         if tray::import_promoted_tray_icons(&mut settings) {
             // Merge the import onto the current file instead of writing the whole
             // startup snapshot, which could revert a Settings edit made since load.
-            match settings::try_load_from(&settings::settings_path()) {
-                Ok(latest) => {
+            // A rejected file must not be replaced by the session's defaults.
+            match (
+                settings_unreadable,
+                settings::try_load_from(&settings::settings_path()),
+            ) {
+                (Some(_), _) => opentaskbar_core::log::warn(
+                    "Imported tray pins not saved: settings file was rejected at load",
+                ),
+                (None, Ok(latest)) => {
                     if let Ok(next) =
                         settings::merge_edited_settings(&settings_baseline, &settings, latest)
                         && let Err(error) = settings::save_to(&settings::settings_path(), &next)
@@ -1029,7 +1043,7 @@ pub fn run(mut settings: DockSettings) {
                         ));
                     }
                 }
-                Err(error) => opentaskbar_core::log::warn(format!(
+                (None, Err(error)) => opentaskbar_core::log::warn(format!(
                     "Could not merge imported tray pins: {error}"
                 )),
             }
@@ -1148,6 +1162,7 @@ pub fn run(mut settings: DockSettings) {
             ) {
                 Ok(mut state) => {
                     state.settings_baseline.clone_from(&settings_baseline);
+                    state.settings_unreadable = settings_unreadable;
                     let strip_px = state.effective.reserved_strip_px(&settings, state.dpi);
                     let main_desired_total_px = if is_main { strip_px } else { 0 };
                     if light_strip && !auto_hide {

@@ -126,7 +126,9 @@ pub fn run_settings_window() {
         opentaskbar_core::log::info("Settings: instance acquisition declined");
         return;
     };
-    let loaded = settings::load_from(&settings::settings_path());
+    let startup = settings::load_with_recovery(&settings::settings_path());
+    let loaded = startup.settings;
+    let settings_unreadable = startup.unreadable;
     opentaskbar_core::log::info("Settings: configuration loaded");
     Application::new()
         .with_assets(fonts::EmbeddedAssets)
@@ -151,7 +153,14 @@ pub fn run_settings_window() {
             let opened = cx.open_window(
                 settings_window_options(Some(WindowBounds::Windowed(bounds))),
                 |window, cx| {
-                    let view = cx.new(|cx| SettingsView::new(loaded.clone(), window, cx));
+                    let view = cx.new(|cx| {
+                        SettingsView::new_with_recovery(
+                            loaded.clone(),
+                            settings_unreadable,
+                            window,
+                            cx,
+                        )
+                    });
                     let weak_view = view.downgrade();
                     // Native close requests bypass the Settings caption button.
                     window.on_window_should_close(cx, move |_, cx| {

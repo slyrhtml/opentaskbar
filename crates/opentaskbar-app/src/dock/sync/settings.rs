@@ -23,9 +23,17 @@ impl DockState {
     /// When the file changed since this dock last loaded or wrote it (typically a
     /// Settings edit), the local snapshot is first rebased onto the newer file so
     /// the follow-up reload keeps every field instead of reverting the other edit.
-    /// An unreadable file is treated as "no newer state" and the local snapshot is
-    /// written as-is.
+    /// A file that is absent is a clean first run and is written normally; a file
+    /// that exists but cannot be read is protected from being overwritten.
     pub(crate) fn save_settings_change(&mut self, path: &Path) -> std::io::Result<DockSettings> {
+        // A rejected settings file stays rejected for the session: replacing it with
+        // the defaults this dock runs on would discard every stored preference.
+        if self.settings_unreadable.is_some() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "settings file is unreadable; refusing to overwrite it",
+            ));
+        }
         let merged = match settings::try_load_from(path) {
             Ok(latest) if latest != self.settings_baseline => {
                 let merged = settings::merge_edited_settings(
@@ -37,7 +45,17 @@ impl DockState {
                 self.settings = merged.clone();
                 merged
             }
-            _ => self.settings.clone(),
+            Ok(_) => self.settings.clone(),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => self.settings.clone(),
+            // The file became unreadable between load and save. Writing the in-memory
+            // snapshot would replace a recoverable file (and its `extra` keys) with
+            // defaults, so refuse until the user chooses to overwrite it.
+            Err(err) => {
+                return Err(std::io::Error::new(
+                    err.kind(),
+                    format!("settings file became unreadable; refusing to overwrite it ({err})"),
+                ));
+            }
         };
         // Only a successful write becomes the new baseline: on failure memory and
         // disk still agree on the old baseline, so the next attempt re-merges.
@@ -50,7 +68,11 @@ impl DockState {
         // A settings change may disable previews or reorder the dock: close any
         // modal picker instead of leaving a stale snapshot on screen.
         window_picker::request_close_all();
-        let next = settings::load_from(&settings::settings_path());
+        let loaded = settings::load_with_recovery(&settings::settings_path());
+        // Keep the protection session-wide: once the file was rejected, this dock
+        // must never replace it with the defaults it is running on.
+        self.settings_unreadable = self.settings_unreadable.or(loaded.unreadable);
+        let next = loaded.settings;
         self.settings_baseline = next.clone();
         if self.settings != next {
             let _ = self.cancel_widget_or_stack_drag();
