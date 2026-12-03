@@ -1092,3 +1092,92 @@ fn media_timeline_ratio_scales_thumb_inset_for_pointer_dpi() {
         media_progress_ratio_px(0.0, w, radius_dip, 1.0)
     );
 }
+
+#[test]
+fn prayer_atmosphere_is_static_distinct_and_meets_wcag_aa_contrast() {
+    use crate::widgets::telemetry::PrayerPeriod;
+    fn rel_lum(c: (u8, u8, u8)) -> f64 {
+        let lin = |u: u8| {
+            let s = f64::from(u) / 255.0;
+            if s <= 0.03928 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2)
+    }
+    fn blend(fg: (u8, u8, u8), bg: (u8, u8, u8), a: f64) -> (u8, u8, u8) {
+        let ch = |f: u8, b: u8| ((f64::from(f) * a + f64::from(b) * (1.0 - a)).round()) as u8;
+        (ch(fg.0, bg.0), ch(fg.1, bg.1), ch(fg.2, bg.2))
+    }
+    fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
+        let (l1, l2) = (rel_lum(a), rel_lum(b));
+        (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+    }
+
+    assert!(
+        AtmosphereScene::Clock {
+            minutes_of_day: 600
+        }
+        .is_animated()
+    );
+    assert!(
+        AtmosphereScene::Weather {
+            kind: crate::widgets::WeatherKind::Clear,
+            minutes_of_day: 600,
+        }
+        .is_animated()
+    );
+
+    let mut dark_palettes = Vec::new();
+    for period in PrayerPeriod::ALL {
+        assert!(!AtmosphereScene::Prayer { period }.is_animated());
+        let dark = prayer_ambient_palette(period, true);
+        let light = prayer_ambient_palette(period, false);
+        dark_palettes.push(dark.colors);
+        // Dark Glass (0.476 over #18181C), Dark Solid (0.527 over #18181C), True Black (0.408 over #000).
+        for stop in dark.colors {
+            for (bg, alpha) in [
+                ((0x18, 0x18, 0x1c), 0.476),
+                ((0x18, 0x18, 0x1c), 0.527),
+                ((0, 0, 0), 0.408),
+            ] {
+                let sample = blend(stop, bg, alpha);
+                assert!(
+                    contrast((255, 255, 255), sample) >= 4.5,
+                    "dark contrast failed for {period:?}: stop={stop:?}, bg={bg:?}"
+                );
+            }
+        }
+        // Light Glass (0.323 over #F7F7FA), Light Solid (0.340 over #F7F7FA).
+        for stop in light.colors {
+            for alpha in [0.323, 0.340] {
+                let sample = blend(stop, (0xf7, 0xf7, 0xfa), alpha);
+                assert!(
+                    contrast((0x12, 0x12, 0x12), sample) >= 4.5,
+                    "light contrast failed for {period:?}: stop={stop:?}"
+                );
+            }
+        }
+    }
+    // Every period uses a distinct color palette.
+    for i in 0..dark_palettes.len() {
+        for j in (i + 1)..dark_palettes.len() {
+            assert_ne!(dark_palettes[i], dark_palettes[j]);
+        }
+    }
+
+    // 220 DIP Prayer detail card reuses Clock's non-overlapping two-column geometry.
+    let layout = island_clock_detail_layout(
+        FIXED_WIDTH_DIPS,
+        MEDIA_EXPANDED_HEADER_DIPS,
+        CLOCK_EXPANDED_HEIGHT_DIPS,
+        DETAILS_BOTTOM_WITH_DOTS_DIPS,
+    );
+    let cols = layout.clock.expect("prayer/clock column layout");
+    assert_eq!(layout.buttons.len(), 1);
+    assert!(cols.time_rect.2 < cols.divider_x);
+    assert!(cols.divider_x < cols.cal_header.0);
+    assert!(layout.buttons[0].3 < cols.progress_label.1);
+}

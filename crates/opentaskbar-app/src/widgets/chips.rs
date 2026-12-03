@@ -479,6 +479,62 @@ impl WidgetRuntime {
                     unit: format!("{} · {left_suffix}", loc::t("DayProgressUnit")),
                 }
             }
+            "prayer" => {
+                let configured = settings.prayer_location().is_some();
+                let moment = self.prayer_moment(settings);
+                let cache = self.prayer_cache(settings);
+                let (next_name, next_time, countdown, city) = match (&moment, &cache) {
+                    (Some(m), Some(c)) => {
+                        let day = &c.days[m.next_day_index];
+                        let offset = day.event(m.next).1;
+                        (
+                            m.next.localized(),
+                            telemetry::format_prayer_time(
+                                m.next_utc_min,
+                                offset,
+                                settings.clock_24_hour,
+                            ),
+                            Some(loc::t_fmt(
+                                "PrayerRemaining",
+                                &[&m.remaining_min.to_string()],
+                            )),
+                            if c.city.is_empty() {
+                                settings.prayer_city.clone()
+                            } else {
+                                c.city.clone()
+                            },
+                        )
+                    }
+                    _ => (
+                        String::new(),
+                        String::new(),
+                        None,
+                        settings.prayer_city.clone(),
+                    ),
+                };
+                let available = moment.is_some();
+                let status = if !configured {
+                    Some(loc::t("PrayerChooseCity").to_owned())
+                } else if !available && self.prayer_fetching() {
+                    Some(loc::t("PrayerStatusFetching").to_owned())
+                } else if !available {
+                    let key = self
+                        .prayer_error_status_key()
+                        .unwrap_or("PrayerUnavailable");
+                    Some(loc::t(key).to_owned())
+                } else {
+                    None
+                };
+                WidgetChipSpec::Prayer {
+                    available,
+                    period: moment.map(|m| m.period),
+                    next_name,
+                    next_time,
+                    countdown,
+                    city,
+                    status,
+                }
+            }
             "stopwatch" => WidgetChipSpec::Timed {
                 is_focus: false,
                 running: self.stopwatch_running,
@@ -1033,6 +1089,38 @@ impl WidgetRuntime {
                 }
             }
             "bluetoothbattery" => loc::t("BluetoothBattery").to_owned(),
+            "prayer" => {
+                if let Some(moment) = self.prayer_moment(settings)
+                    && let Some(cache) = self.prayer_cache(settings)
+                {
+                    let offset = cache.days[moment.next_day_index].event(moment.next).1;
+                    let time = telemetry::format_prayer_time(
+                        moment.next_utc_min,
+                        offset,
+                        settings.clock_24_hour,
+                    );
+                    let remaining =
+                        loc::t_fmt("PrayerRemaining", &[&moment.remaining_min.to_string()]);
+                    let city = if cache.city.is_empty() {
+                        settings.prayer_city.as_str()
+                    } else {
+                        cache.city.as_str()
+                    };
+                    format!(
+                        "{} · {} · {remaining} · {city}",
+                        moment.next.localized(),
+                        time
+                    )
+                } else if settings.prayer_location().is_some() {
+                    if self.prayer_fetching() {
+                        loc::t("PrayerStatusFetching").to_owned()
+                    } else {
+                        loc::t("PrayerUnavailable").to_owned()
+                    }
+                } else {
+                    loc::t("PrayerChooseCity").to_owned()
+                }
+            }
             _ => widget_name(id),
         }
     }
@@ -1151,7 +1239,7 @@ impl WidgetRuntime {
                 DirectClickOutcome::Handled
             }
             "clock" | "audio" | "weather" | "dayprogress" | "stats" | "netspeed" | "storage"
-            | "keyboard" | "stacks" | "groups" | "clipboard" | "shelf" | "todo" => {
+            | "keyboard" | "stacks" | "groups" | "clipboard" | "shelf" | "todo" | "prayer" => {
                 DirectClickOutcome::OpenFlyout
             }
             _ => DirectClickOutcome::Handled,
@@ -1218,6 +1306,7 @@ impl WidgetRuntime {
                     Some(Instant::now() + std::time::Duration::from_secs(30 * 60));
                 true
             }
+            "prayer" => self.request_prayer_manual_refresh(settings),
             _ => false,
         }
     }

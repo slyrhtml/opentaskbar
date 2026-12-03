@@ -7,7 +7,8 @@
 // Legacy lint debt in this module; new code must satisfy the workspace lints.
 #![allow(clippy::single_match_else)]
 use crate::dock::dcomp::{
-    IslandClockDetail, IslandMediaDetail, IslandWeatherDetail, IslandWeatherForecastRow,
+    IslandClockDetail, IslandMediaDetail, IslandPrayerDetail, IslandWeatherDetail,
+    IslandWeatherForecastRow,
 };
 use crate::dock::dynamic_island::*;
 use opentaskbar_core::settings::SurfaceBackground;
@@ -498,7 +499,7 @@ impl DynamicIslandWindow {
                 if self.island.expanded {
                     match self.current_widget_id().map(registry::canonical_widget_id) {
                         Some("media") => MEDIA_EXPANDED_HEIGHT_DIPS,
-                        Some("clock") => CLOCK_EXPANDED_HEIGHT_DIPS,
+                        Some("clock" | "prayer") => CLOCK_EXPANDED_HEIGHT_DIPS,
                         Some("weather") => WEATHER_EXPANDED_HEIGHT_DIPS,
                         _ => policy::island_height_dips(true),
                     }
@@ -810,6 +811,14 @@ impl DynamicIslandWindow {
                 .is_some_and(|id| registry::canonical_widget_id(id) == "weather")
     }
 
+    /// True while the active page is the Prayer widget in Full presentation.
+    pub(crate) fn is_prayer_page_active(&self) -> bool {
+        self.current_presentation() == Presentation::Full
+            && self
+                .current_widget_id()
+                .is_some_and(|id| registry::canonical_widget_id(id) == "prayer")
+    }
+
     /// True while the expanded detail card is showing the dedicated Media layout,
     /// which already includes artwork, controls, and timeline so the header chip
     /// would only duplicate it.
@@ -823,7 +832,8 @@ impl DynamicIslandWindow {
         self.island.expanded
             && (self.is_media_page_active()
                 || self.is_clock_page_active()
-                || self.is_weather_page_active())
+                || self.is_weather_page_active()
+                || self.is_prayer_page_active())
     }
 
     fn current_atmosphere_scene(&mut self) -> Option<AtmosphereScene> {
@@ -832,6 +842,11 @@ impl DynamicIslandWindow {
         }
         let info = widgets::telemetry::local_clock_info();
         let minutes_of_day = info.hour * 60 + info.minute;
+        // Forced Colors (system High Contrast) removes every atmospheric sky in favor
+        // of the system palette.
+        if crate::platform::win32::forced_colors_enabled() {
+            return None;
+        }
         if self.is_weather_page_active() {
             let kind = self
                 .runtime
@@ -847,6 +862,10 @@ impl DynamicIslandWindow {
             })
         } else if self.is_clock_page_active() {
             Some(AtmosphereScene::Clock { minutes_of_day })
+        } else if self.is_prayer_page_active()
+            && let Some(period) = self.runtime.get().prayer_period(&self.settings)
+        {
+            Some(AtmosphereScene::Prayer { period })
         } else {
             None
         }
@@ -881,6 +900,18 @@ impl DynamicIslandWindow {
             (Some(weather_ambient_palette(kind, minutes_of_day)), true)
         } else if let Some(AtmosphereScene::Clock { minutes_of_day }) = scene {
             (Some(clock_sky_palette(minutes_of_day)), true)
+        } else if let Some(AtmosphereScene::Prayer { period }) = scene {
+            // The prayer sky uses the dark family whenever the island paints on a
+            // dark family surface (Dark, or True Black even under a light theme).
+            let dark_family = self.is_dark
+                || self.settings.dynamic_island_background == SurfaceBackground::TrueBlack;
+            (
+                Some(crate::dock::dynamic_island::prayer_ambient_palette(
+                    period,
+                    dark_family,
+                )),
+                false,
+            )
         } else {
             (None, false)
         };
@@ -898,6 +929,7 @@ impl DynamicIslandWindow {
             )
         } else if palette.is_some() {
             let anim_on = os_animations
+                && animate_mesh
                 && effective_animations_enabled(
                     self.settings.animations_enabled,
                     self.settings.focus_mode,
@@ -965,8 +997,10 @@ impl DynamicIslandWindow {
         }
 
         if let Some(sc) = scene {
+            // Render once per frame for animated scenes; the static Prayer sky is
+            // drawn on a cache miss only (never arms the timer, zero idle redraws).
             self.render_atmosphere_frame(sc);
-            self.update_atmosphere_timer(true);
+            self.update_atmosphere_timer(sc.is_animated());
         } else {
             self.stop_atmosphere();
         }
@@ -1032,9 +1066,11 @@ impl DynamicIslandWindow {
             top_radius_px,
             radius_px,
         );
-        if let Ok(surf) =
-            self.atmosphere
-                .render_surface(&self.dcomp, scene, w, h, dpi, self.is_dark)
+        let dark_family =
+            self.is_dark || self.settings.dynamic_island_background == SurfaceBackground::TrueBlack;
+        if let Ok(surf) = self
+            .atmosphere
+            .render_surface(&self.dcomp, scene, w, h, dpi, dark_family)
             && self.atmosphere_node.try_set_content(Some(&surf)).is_ok()
         {
             self.atmosphere_node.set_opacity(1.0);
@@ -1407,6 +1443,7 @@ impl DynamicIslandWindow {
             let canonical_id = registry::canonical_widget_id(&id);
             let is_media = canonical_id == "media";
             let is_clock = canonical_id == "clock";
+            let is_prayer = canonical_id == "prayer";
             let is_weather = canonical_id == "weather";
             let media_detail = if is_media {
                 let snap = self.runtime.get().media_snapshot();
@@ -1444,6 +1481,41 @@ impl DynamicIslandWindow {
             } else {
                 None
             };
+            let prayer_detail = is_prayer.then(|| {
+                let dark_family = self.is_dark
+                    || self.settings.dynamic_island_background == SurfaceBackground::TrueBlack;
+                let pal = design::active_palette(dark_family);
+                let mut detail = IslandPrayerDetail {
+                    city: self.settings.prayer_city.clone(),
+                    accent: pal.accent,
+                    configured: self.settings.prayer_location().is_some(),
+                    ..Default::default()
+                };
+                if let Some(moment) = self.runtime.get().prayer_moment(&self.settings)
+                    && let Some(_cache) = self.runtime.get().prayer_cache(&self.settings)
+                {
+                    detail.day = loc::t(if moment.next_day_index == 0 {
+                        "Today"
+                    } else {
+                        "WeatherTomorrow"
+                    });
+                    detail.next_row = Some(moment.next.index());
+                    detail.current_row = moment.current_row_index;
+                    detail.progress = moment.progress;
+                    detail.accent = crate::dock::dynamic_island::prayer_ambient_palette(
+                        moment.period,
+                        dark_family,
+                    )
+                    .accent;
+                    detail.current = moment.progress.map_or_else(
+                        || moment.period.localized(),
+                        |v| format!("{} · {:.0}%", moment.period.localized(), v * 100.0),
+                    );
+                    detail.countdown =
+                        loc::t_fmt("PrayerRemaining", &[&moment.remaining_min.to_string()]);
+                }
+                detail
+            });
             let clock_detail = if is_clock {
                 let info = widgets::telemetry::local_clock_info();
                 let (time_text, _) = widgets::telemetry::format_clock(&info, &self.settings);
@@ -1612,7 +1684,7 @@ impl DynamicIslandWindow {
                     MEDIA_EXPANDED_HEIGHT_DIPS,
                     bottom_inset,
                 )
-            } else if is_clock {
+            } else if is_clock || is_prayer {
                 island_clock_detail_layout(
                     self.width_dips,
                     MEDIA_EXPANDED_HEADER_DIPS,
@@ -1660,6 +1732,9 @@ impl DynamicIslandWindow {
                     media.can_seek,
                 );
             }
+            if let Some(detail) = &prayer_detail {
+                let _ = write!(key, "|{detail:?}");
+            }
             if let Some(ref clock) = clock_detail {
                 let _ = write!(
                     key,
@@ -1691,7 +1766,7 @@ impl DynamicIslandWindow {
             let mut dirty = false;
             if key != self.detail_key {
                 let mut shown = spec.clone();
-                shown.rows.truncate(4);
+                shown.rows.truncate(if is_prayer { 6 } else { 4 });
                 shown.actions.truncate(3);
                 let label = loc::t("WidgetOpenDetails");
                 let render = IslandDetailRender {
@@ -1704,6 +1779,7 @@ impl DynamicIslandWindow {
                     pressed_button: self.pressed_action,
                     open_full_label: &label,
                     media: media_detail.as_ref(),
+                    prayer: prayer_detail.as_ref(),
                     clock: clock_detail.as_ref(),
                     weather: weather_detail.as_ref(),
                 };

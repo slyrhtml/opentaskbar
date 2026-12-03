@@ -345,6 +345,7 @@ pub fn build_stack_flyout_spec(
         false,
     )]));
     FlyoutSpec {
+        atmosphere: None,
         title: label.to_owned(),
         subtitle: Some(path.to_owned()),
         width_dips: 320.0,

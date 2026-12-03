@@ -233,6 +233,10 @@ mod dc_renderer {
             }
         }
 
+        pub(crate) fn factory(&self) -> &ID2D1Factory1 {
+            &self._factory
+        }
+
         pub fn target(&self) -> &ID2D1DCRenderTarget {
             &self.target
         }

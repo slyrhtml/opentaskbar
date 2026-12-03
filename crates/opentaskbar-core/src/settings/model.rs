@@ -558,8 +558,9 @@ pub fn is_retired_ai_provider_widget(id: &str) -> bool {
 }
 
 /// All `DockWidgetService` IDs, including the hidden legacy aliases `Date` and `ShowDesktop`.
-pub const SUPPORTED_WIDGET_IDS: [&str; 25] = [
+pub const SUPPORTED_WIDGET_IDS: [&str; 26] = [
     "Clock",
+    "Prayer",
     "Weather",
     "DayProgress",
     "Stopwatch",
@@ -909,6 +910,22 @@ pub struct DockSettings {
     #[serde(alias = "Widgets", deserialize_with = "deserialize_null_default")]
     pub enabled_widgets: Vec<String>,
     pub weather_city: String,
+    // ---- Prayer Times widget (opt-in; empty location until the user picks one) ----
+    /// ISO 3166-1 alpha-2 country code of the prayer location.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prayer_country: String,
+    /// Prayer location city name (kept verbatim, including custom/typed names).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prayer_city: String,
+    /// Aladhan calculation method id (`None` = auto by country).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prayer_method: Option<u8>,
+    /// Opt-in Dynamic Island prayer reminders (default off).
+    #[serde(default)]
+    pub prayer_reminder_enabled: bool,
+    /// Minutes before the event a reminder fires (`0` = at prayer time).
+    #[serde(default)]
+    pub prayer_reminder_lead_minutes: u8,
     #[serde(deserialize_with = "deserialize_null_default")]
     pub stack_folders: Vec<String>,
     #[serde(deserialize_with = "deserialize_null_default")]
@@ -1144,6 +1161,11 @@ impl Default for DockSettings {
             show_system_stats_widget: false,
             enabled_widgets: Vec::new(),
             weather_city: String::new(),
+            prayer_country: String::new(),
+            prayer_city: String::new(),
+            prayer_method: None,
+            prayer_reminder_enabled: false,
+            prayer_reminder_lead_minutes: 0,
             stack_folders: Vec::new(),
             app_groups: Vec::new(),
             profiles: Vec::new(),

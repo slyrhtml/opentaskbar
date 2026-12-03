@@ -339,6 +339,7 @@ pub fn build_ai_flyout(
         true,
     )]));
     FlyoutSpec {
+        atmosphere: None,
         title: String::new(),
         subtitle: None,
         width_dips: 312.0,

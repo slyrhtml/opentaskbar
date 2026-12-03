@@ -75,6 +75,7 @@ impl WidgetRuntime {
 
         if custom_widgets::is_custom(id) {
             let init = custom_widgets::flyout(id).unwrap_or_else(|| FlyoutSpec {
+                atmosphere: None,
                 title: widget_name(id),
                 subtitle: None,
                 width_dips: 280.0,
@@ -146,6 +147,28 @@ impl WidgetRuntime {
                     // WM_TIMER-driven LiveEvent::Update (WS-7) refreshes live values.
                     _ => LiveOutcome::Update(self.live_spec("stats", settings, is_dark)),
                 });
+            }
+            "prayer" => {
+                let handle = flyout::LiveUpdateHandle::new();
+                if let Ok(mut slot) = self.prayer_live_update.lock() {
+                    *slot = Some(handle.clone());
+                }
+                flyout::set_next_live_update_handle(Some(handle));
+                let init = self.prayer_flyout(settings);
+                show_live!("prayer", init, |ev| match ev {
+                    LiveEvent::Click(2) => {
+                        crate::dock::spawn_settings_for_widget("prayer");
+                        LiveOutcome::Close
+                    }
+                    LiveEvent::Click(1) => {
+                        self.request_prayer_manual_refresh(settings);
+                        LiveOutcome::Update(self.prayer_flyout(settings))
+                    }
+                    _ => LiveOutcome::Update(self.prayer_flyout(settings)),
+                });
+                if let Ok(mut slot) = self.prayer_live_update.lock() {
+                    *slot = None;
+                }
             }
             // Exact `ClockWidget.BuildCalendar` (live interactive month/year nav & day selection)
             "clock" => {
@@ -357,6 +380,7 @@ impl WidgetRuntime {
                     false,
                 )]));
                 let spec = FlyoutSpec {
+                    atmosphere: None,
                     title: String::new(),
                     subtitle: None,
                     width_dips: 312.0,
@@ -822,6 +846,7 @@ impl WidgetRuntime {
                     false,
                 )]));
                 let spec = FlyoutSpec {
+                    atmosphere: None,
                     title: loc::t("WidgetStorage"),
                     subtitle: None,
                     width_dips: 286.0,
@@ -851,6 +876,7 @@ impl WidgetRuntime {
                     })
                     .collect();
                 let spec = FlyoutSpec {
+                    atmosphere: None,
                     title: loc::t("WidgetKeyboardLayout"),
                     subtitle: None,
                     width_dips: 268.0,
@@ -1404,6 +1430,7 @@ impl WidgetRuntime {
                         (9, loc::t("WidgetShowDesktop"), false),
                     ]));
                     let mut spec = FlyoutSpec {
+                        atmosphere: None,
                         title: loc::t("WidgetQuickSettings"),
                         subtitle: runtime.radio_loading.then(|| loc::t("QuickLoading")),
                         width_dips: 312.0,
@@ -1527,6 +1554,7 @@ impl WidgetRuntime {
                     blocks.push(FlyoutBlock::Note(loc::t("WidgetStacksHint")));
                 }
                 let spec = FlyoutSpec {
+                    atmosphere: None,
                     title: loc::t("FolderStacks"),
                     subtitle: None,
                     width_dips: 276.0,

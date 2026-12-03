@@ -416,7 +416,7 @@ impl DynamicIslandWindow {
         self.poll_services();
         if self.active_overlay.is_none()
             && !is_modal_flyout_active()
-            && let Some(next) = self.overlay_queue.pop_front()
+            && let Some(next) = self.next_overlay()
         {
             self.start_overlay(next);
         }

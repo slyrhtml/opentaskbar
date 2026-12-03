@@ -240,6 +240,26 @@ pub enum WidgetChipSpec {
         condition: String,
         today_range: Option<String>,
     },
+    /// `PrayerWidget.cs`: atmospheric 6-period dock chip (leading crescent, next prayer
+    /// name + local time, muted countdown) or the neutral unconfigured/fetching/failed
+    /// state. `period` tints the dock chrome fill/border/motif; Dynamic Island chrome
+    /// (`Bare`) never paints the atmosphere because the island sky sits behind the chip.
+    Prayer {
+        /// A valid pair is loaded and can serve the next event.
+        available: bool,
+        /// Active period whose palette tints the dock chip (independent of availability).
+        period: Option<crate::widgets::telemetry::PrayerPeriod>,
+        /// Localized name of the next prayer.
+        next_name: String,
+        /// Formatted local time of the next prayer.
+        next_time: String,
+        /// Countdown line ("in 42 min") while data is available.
+        countdown: Option<String>,
+        /// Configured city (shown on the second line when unavailable).
+        city: String,
+        /// Localized status line while unconfigured, fetching or failed.
+        status: Option<String>,
+    },
     /// `DayProgressWidget.cs`: `[22px RingMeter (WidgetBlue)] [13px SemiBold %] [11.5px "day"]`
     DayProgress {
         ratio: f32,
@@ -417,6 +437,11 @@ impl WidgetChipSpec {
                     hint.ambient_accent,
                 );
             }
+            Self::Prayer { period, .. } => {
+                // The period participates in the cache key even while the rest of the
+                // spec is unchanged: dock atmosphere fills/borders/motifs follow it.
+                let _ = write!(out, "|pp={period:?}");
+            }
             Self::Storage { drives } => {
                 for (letter, _) in drives {
                     let r = crate::widgets::chip_storage_ratio(letter)
@@ -471,6 +496,35 @@ impl WidgetChipSpec {
                 }
                 if !available {
                     out.push(line("WidgetDetailStatus", loc::t("SystemDataUnavailable")));
+                }
+                out
+            }
+            Self::Prayer {
+                available,
+                period,
+                next_name,
+                next_time,
+                countdown,
+                city,
+                status,
+            } => {
+                let mut out = Vec::new();
+                if let Some(period) = period {
+                    out.push(line("PrayerA11yCurrent", period.localized()));
+                }
+                if *available {
+                    out.push((
+                        loc::t("PrayerA11yNext").clone(),
+                        format!("{next_name} · {next_time}"),
+                    ));
+                    if let Some(countdown) = countdown {
+                        out.push((loc::t("PrayerRemaining").clone(), countdown.clone()));
+                    }
+                    if !city.is_empty() {
+                        out.push((loc::t("WidgetDetailPlace").clone(), city.clone()));
+                    }
+                } else if let Some(status) = status {
+                    out.push((loc::t("WidgetDetailStatus").clone(), status.clone()));
                 }
                 out
             }

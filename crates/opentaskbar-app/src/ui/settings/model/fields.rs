@@ -522,6 +522,8 @@ impl SettingsView {
     pub(crate) fn picker_state(&self, id: &str) -> &SearchableDropdownState {
         match id {
             "weather-city" => &self.city_picker,
+            "prayer-country" => &self.prayer_country_picker,
+            "prayer-city" => &self.prayer_city_picker,
             "ui-font-family" => &self.font_picker,
             _ => &self.country_picker,
         }
@@ -530,6 +532,8 @@ impl SettingsView {
     pub(crate) fn picker_state_mut(&mut self, id: &str) -> &mut SearchableDropdownState {
         match id {
             "weather-city" => &mut self.city_picker,
+            "prayer-country" => &mut self.prayer_country_picker,
+            "prayer-city" => &mut self.prayer_city_picker,
             "ui-font-family" => &mut self.font_picker,
             _ => &mut self.country_picker,
         }

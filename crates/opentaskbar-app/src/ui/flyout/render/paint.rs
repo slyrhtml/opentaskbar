@@ -123,8 +123,24 @@ impl FlyoutState<'_> {
         } else {
             d2d_rgba((0xff, 0xff, 0xff), 1.0)
         };
-        let text_fg = d2d_rgba(pal.text_primary, 1.0);
-        let muted_fg = d2d_rgba(pal.text_secondary, 1.0);
+        let atmosphere = spec
+            .atmosphere
+            .filter(|_| !crate::platform::win32::forced_colors_enabled())
+            .map(|p| {
+                (
+                    p,
+                    crate::dock::dynamic_island::prayer_ambient_palette(p, is_dark),
+                )
+            });
+        let ink = atmosphere.map(|_| {
+            if is_dark {
+                (255, 255, 255)
+            } else {
+                (18, 18, 18)
+            }
+        });
+        let text_fg = d2d_rgba(ink.unwrap_or(pal.text_primary), 1.0);
+        let muted_fg = d2d_rgba(ink.unwrap_or(pal.text_secondary), 1.0);
         let dim_fg = if is_dark {
             d2d_rgba((0x5c, 0x62, 0x70), 1.0)
         } else {
@@ -159,13 +175,22 @@ impl FlyoutState<'_> {
                 d2d.clear(surface_c);
             }
 
+            if let Some((period, sky)) = atmosphere {
+                // SAFETY: all brushes and the temporary layer belong to the current DC render target.
+                unsafe {
+                    let _painted = paint_prayer_header(d2d, wf, dpi, period, sky, is_dark);
+                }
+            }
             // Crisp top specular highlight along the upper flyout rim.
             d2d.draw_line(
                 sf(12.0),
                 0.5,
                 (wf - sf(12.0)).max(sf(12.0)),
                 0.5,
-                d2d_rgba(pal.specular_top, if is_dark { 0.22 } else { 0.5 }),
+                atmosphere.map_or_else(
+                    || d2d_rgba(pal.specular_top, if is_dark { 0.22 } else { 0.5 }),
+                    |(_, sky)| d2d_rgba(sky.accent, if is_dark { 0.38 } else { 0.48 }),
+                ),
                 1.0,
             );
 
@@ -2089,5 +2114,100 @@ impl FlyoutState<'_> {
             }
         };
         paint_buffered_d2d(self.hwnd, &mut self.buffer, self.dcomp_fg.as_mut(), draw);
+    }
+}
+
+unsafe fn paint_prayer_header(
+    d2d: &DcD2d,
+    width: f32,
+    dpi: f32,
+    period: crate::widgets::telemetry::PrayerPeriod,
+    sky: crate::widgets::media_ambient::AmbientPalette,
+    dark: bool,
+) -> windows::core::Result<()> {
+    use windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP;
+    use windows::Win32::Graphics::Direct2D::*;
+    use windows_numerics::{Matrix3x2, Vector2};
+    let target = d2d.target();
+    let height = 150.0 * dpi;
+    let bounds = d2d_rect(0.0, 0.0, width, height);
+    // SAFETY: the render target stays bound for the entire paint callback. All fallible
+    // layer setup completes before PushLayer and the original transform is restored.
+    unsafe {
+        let gradient = |stops: &[D2D1_GRADIENT_STOP],
+                        x,
+                        y|
+         -> windows::core::Result<ID2D1LinearGradientBrush> {
+            let collection = target.CreateGradientStopCollection(
+                stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            target.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: Vector2::default(),
+                    endPoint: Vector2 { X: x, Y: y },
+                },
+                None,
+                &collection,
+            )
+        };
+        let stops = [0.0, 0.52, 1.0]
+            .into_iter()
+            .zip(sky.colors)
+            .map(|(position, rgb)| D2D1_GRADIENT_STOP {
+                position,
+                color: d2d_rgba(rgb, 1.0),
+            })
+            .collect::<Vec<_>>();
+        let wash = gradient(&stops, width, height)?;
+        let fade = gradient(
+            &[
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: d2d_rgba((255, 255, 255), 1.0),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: d2d_rgba((255, 255, 255), 0.0),
+                },
+            ],
+            0.0,
+            height,
+        )?;
+        let layer = target.CreateLayer(None)?;
+        let mut params = D2D1_LAYER_PARAMETERS {
+            contentBounds: bounds,
+            opacity: if dark { 0.42 } else { 0.26 },
+            maskTransform: Matrix3x2::identity(),
+            opacityBrush: std::mem::ManuallyDrop::new(Some(fade.into())),
+            ..Default::default()
+        };
+        target.PushLayer(&params, &layer);
+        target.FillRectangle(&bounds, &wash);
+        target.PopLayer();
+        std::mem::ManuallyDrop::drop(&mut params.opacityBrush);
+        let mut previous = Matrix3x2::default();
+        target.GetTransform(&mut previous);
+        let scale = 2.0 * dpi;
+        target.SetTransform(&Matrix3x2 {
+            M11: scale,
+            M22: scale,
+            M31: width - 48.0 * dpi,
+            M32: 48.0 * dpi,
+            ..Default::default()
+        });
+        let motif = crate::dock::dcomp::draw_prayer_chip_motif(
+            d2d.factory(),
+            target,
+            0.0,
+            0.0,
+            period,
+            sky,
+            dark,
+            0.26,
+        );
+        target.SetTransform(&previous);
+        motif
     }
 }

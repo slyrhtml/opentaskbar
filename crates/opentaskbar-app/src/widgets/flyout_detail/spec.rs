@@ -3,6 +3,86 @@
 use crate::widgets::*;
 
 impl WidgetRuntime {
+    pub(crate) fn prayer_flyout(&self, settings: &DockSettings) -> FlyoutSpec {
+        let mut blocks = Vec::new();
+        let mut buttons = Vec::new();
+        if let Some(cache) = self.prayer_cache(settings)
+            && let Some(moment) = self.prayer_moment(settings)
+        {
+            let day = &cache.days[moment.next_day_index];
+            let format = |period| {
+                let (utc, offset) = day.event(period);
+                telemetry::format_prayer_time(utc, offset, settings.clock_24_hour)
+            };
+            blocks.push(FlyoutBlock::Hero {
+                value: format(moment.next),
+                caption: Some(format!(
+                    "{} · {}",
+                    loc::t("PrayerNext"),
+                    moment.next.localized()
+                )),
+                right_meta: Some(loc::t_fmt(
+                    "PrayerRemaining",
+                    &[&moment.remaining_min.to_string()],
+                )),
+                centered: false,
+                large: true,
+            });
+            let day_label = loc::t(if moment.next_day_index == 0 {
+                "Today"
+            } else {
+                "WeatherTomorrow"
+            });
+            blocks.push(FlyoutBlock::Note(format!("{day_label} · {}", day.d)));
+            for period in telemetry::PrayerPeriod::ALL {
+                blocks.push(FlyoutBlock::StatRow {
+                    label: period.localized(),
+                    value: format(period),
+                });
+            }
+            if let Some(key) = telemetry::prayer_method_key(cache.m) {
+                blocks.push(FlyoutBlock::StatRow {
+                    label: loc::t("PrayerMethodLabel"),
+                    value: loc::t(key),
+                });
+            }
+        }
+        if settings.prayer_location().is_some() {
+            let status = if self.prayer_fetching() {
+                Some("PrayerStatusFetching")
+            } else if self.prayer_error_status_key().is_some() && !blocks.is_empty() {
+                Some("PrayerStatusCached")
+            } else if blocks.is_empty() {
+                Some("PrayerUnavailable")
+            } else if self
+                .prayer
+                .lock()
+                .ok()
+                .and_then(|g| g.cooldown_until)
+                .is_some_and(|at| at > std::time::Instant::now())
+            {
+                Some("PrayerStatusCooldown")
+            } else {
+                None
+            };
+            if let Some(key) = status {
+                blocks.push(FlyoutBlock::Note(loc::t(key)));
+            }
+            buttons.push((1, loc::t("AiUsageRefresh"), true));
+            buttons.push((2, loc::t("Settings"), false));
+        } else {
+            buttons.push((2, loc::t("PrayerChooseCity"), true));
+        }
+        blocks.push(FlyoutBlock::ButtonBar(buttons));
+        FlyoutSpec {
+            atmosphere: self.prayer_period(settings),
+            title: widget_name("prayer"),
+            subtitle: Some(settings.prayer_city.clone()),
+            width_dips: 320.0,
+            blocks,
+        }
+    }
+
     /// Maps a clicked calendar grid cell (`day_id_base + cell`, `0..42`) to a date.
     /// The leading blanks come from the culture's first day of week, matching the
     /// flyout grid; a hard-coded Monday offset silently shifted every click in
@@ -64,6 +144,7 @@ impl WidgetRuntime {
         let info = telemetry::local_clock_info();
         let today = (info.year, info.month, info.day);
         FlyoutSpec {
+            atmosphere: None,
             title: String::new(),
             subtitle: None,
             width_dips: 316.0,
@@ -206,6 +287,7 @@ impl WidgetRuntime {
             }
         }
         FlyoutSpec {
+            atmosphere: None,
             title: loc::t("WidgetAudio"),
             subtitle: None,
             width_dips: 314.0,
@@ -249,6 +331,7 @@ impl WidgetRuntime {
             (2, loc::t("Reset"), false),
         ]));
         FlyoutSpec {
+            atmosphere: None,
             title: loc::t("WidgetStopwatch"),
             subtitle: None,
             width_dips: 300.0,
@@ -265,6 +348,7 @@ impl WidgetRuntime {
         };
         let mins = self.countdown_total_secs / 60;
         FlyoutSpec {
+            atmosphere: None,
             title: loc::t("WidgetCountdown"),
             subtitle: None,
             width_dips: 300.0,
@@ -480,6 +564,7 @@ impl WidgetRuntime {
         ]));
         blocks.push(FlyoutBlock::Note(loc::t("StatsAvailabilityNote")));
         FlyoutSpec {
+            atmosphere: None,
             title: loc::t("WidgetSystemStats"),
             subtitle: None,
             width_dips: 320.0,
@@ -503,6 +588,7 @@ impl WidgetRuntime {
         let month_name = telemetry::month_name(info.month);
         let year_label = info.year.to_string();
         FlyoutSpec {
+            atmosphere: None,
             title: loc::t("WidgetDayProgress"),
             subtitle: Some(info.full_date.clone()),
             width_dips: 292.0,
@@ -715,6 +801,7 @@ impl WidgetRuntime {
             (8, loc::t("QuickBluetoothSettings"), true),
         ]));
         FlyoutSpec {
+            atmosphere: None,
             title: loc::t("BluetoothBattery"),
             subtitle: Some(loc::t_fmt(
                 "WirelessBatterySubtitle",

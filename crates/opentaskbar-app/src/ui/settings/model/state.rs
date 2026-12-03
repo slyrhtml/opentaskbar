@@ -194,6 +194,11 @@ impl SettingsView {
             city_picker_focus: cx.focus_handle(),
             weather_auto_applied: false,
             weather_reload_generation: 0,
+            prayer_country_picker: SearchableDropdownState::new(),
+            prayer_city_picker: SearchableDropdownState::new(),
+            prayer_country_picker_focus: cx.focus_handle(),
+            prayer_city_picker_focus: cx.focus_handle(),
+            prayer_reload_generation: 0,
             theme_category: 0,
             token_name: "AccentBrush".to_owned(),
             token_apply_status: loc::t("TokenApplyHint"),
@@ -703,6 +708,7 @@ impl SettingsView {
         let (anchor_x, anchor_y) =
             window_chrome::window_flyout_anchor(owner_hwnd).unwrap_or((0, 0));
         let spec = FlyoutSpec {
+            atmosphere: None,
             title: loc::t_fmt("FlyoutDemoTitle", &[id]),
             subtitle: Some(loc::t("FlyoutDemoSubtitle")),
             width_dips: 320.0,

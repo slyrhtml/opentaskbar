@@ -581,6 +581,7 @@ pub enum FlyoutBlock {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlyoutSpec {
+    pub atmosphere: Option<crate::widgets::telemetry::PrayerPeriod>,
     pub title: String,
     pub subtitle: Option<String>,
     pub width_dips: f32,
@@ -598,6 +599,7 @@ mod live_tick_tests {
             loc::t("TimedWidgetStart")
         };
         FlyoutSpec {
+            atmosphere: None,
             title: "Stopwatch".to_owned(),
             subtitle: None,
             width_dips: 300.0,
@@ -626,6 +628,7 @@ mod live_tick_tests {
     #[test]
     fn clock_and_countdown_keep_the_one_second_cadence() {
         let clock = FlyoutSpec {
+            atmosphere: None,
             title: "Clock".to_owned(),
             subtitle: None,
             width_dips: 300.0,
@@ -640,6 +643,7 @@ mod live_tick_tests {
         assert_eq!(live_tick_ms_for_spec(&clock), LIVE_TICK_MS);
         // A countdown hero shows `mm:ss` (no centiseconds), so it stays slow.
         let countdown = FlyoutSpec {
+            atmosphere: None,
             title: "Countdown".to_owned(),
             subtitle: None,
             width_dips: 300.0,

@@ -149,6 +149,11 @@ fn spawn_command_checked(program: &str, path: &Path) -> std::io::Result<()> {
 impl SettingsView {
     pub(crate) fn widget_summary(&self, id: &str) -> Option<String> {
         match id {
+            "prayer" => Some(if self.settings.prayer_city.is_empty() {
+                loc::t("PrayerChooseCity")
+            } else {
+                self.settings.prayer_city.clone()
+            }),
             "clock" => Some(format!(
                 "{} · {}",
                 short_clock_format_label(&loc::t(if self.settings.clock_24_hour {

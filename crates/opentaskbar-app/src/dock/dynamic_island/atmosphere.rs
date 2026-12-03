@@ -29,7 +29,7 @@ use crate::dock::dcomp::DcompEngine;
 use crate::widgets::WeatherKind;
 use crate::widgets::media_ambient::AmbientPalette;
 
-/// Active atmospheric scene behind the Dynamic Island Weather or Clock page.
+/// Active atmospheric scene behind the Dynamic Island Weather, Clock or Prayer page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AtmosphereScene {
     Weather {
@@ -39,6 +39,21 @@ pub enum AtmosphereScene {
     Clock {
         minutes_of_day: u32,
     },
+    /// Static six-period prayer sky: a fully cached single-draw surface with no particle
+    /// simulation, timer ticks or per-frame redraws (see [`AtmosphereScene::is_animated`]).
+    Prayer {
+        period: crate::widgets::telemetry::PrayerPeriod,
+    },
+}
+
+impl AtmosphereScene {
+    /// Whether the scene needs the periodic animation timer and per-frame redraws.
+    /// Weather and Clock keep their existing animation; Prayer is a still sky that is
+    /// drawn once per (period, size, theme) and then reused, so it must never arm the
+    /// atmosphere timer or burn idle GPU/CPU on redraws.
+    pub fn is_animated(&self) -> bool {
+        !matches!(self, AtmosphereScene::Prayer { .. })
+    }
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -180,6 +195,87 @@ pub fn clock_sky_palette(minutes_of_day: u32) -> AmbientPalette {
     }
 }
 
+/// Approved three-stop sRGB mesh palette and accent for one of the six prayer periods.
+/// `dark_family` selects the dark stops whenever the island paints on a dark family
+/// surface (Dark, or True Black even under a light system theme).
+///
+/// The stops are the reviewed per-plate values from the approved design spec; the
+/// accent tints the row marker, progress track fill, celestial halo and chip rim.
+#[must_use]
+pub fn prayer_ambient_palette(
+    period: crate::widgets::telemetry::PrayerPeriod,
+    dark_family: bool,
+) -> AmbientPalette {
+    use crate::widgets::telemetry::PrayerPeriod;
+    if dark_family {
+        match period {
+            PrayerPeriod::Fajr => AmbientPalette {
+                colors: [(0x31, 0x26, 0x80), (0x74, 0x4b, 0xc2), (0xab, 0x68, 0xd7)],
+                accent: (0xd9, 0xbb, 0xff),
+                is_monochrome: false,
+            },
+            PrayerPeriod::Sunrise => AmbientPalette {
+                colors: [(0xbd, 0x51, 0x12), (0xf5, 0x91, 0x19), (0xf4, 0xb7, 0x4c)],
+                accent: (0xff, 0xd1, 0x7d),
+                is_monochrome: false,
+            },
+            PrayerPeriod::Dhuhr => AmbientPalette {
+                colors: [(0x07, 0x58, 0xb5), (0x14, 0x8f, 0xdd), (0x23, 0xb9, 0xe9)],
+                accent: (0x8d, 0xe9, 0xff),
+                is_monochrome: false,
+            },
+            PrayerPeriod::Asr => AmbientPalette {
+                colors: [(0x06, 0x6e, 0x73), (0x15, 0x9b, 0x86), (0xa0, 0xbf, 0x62)],
+                accent: (0xaf, 0xee, 0xa9),
+                is_monochrome: false,
+            },
+            PrayerPeriod::Maghrib => AmbientPalette {
+                colors: [(0x84, 0x24, 0x5c), (0xd6, 0x3b, 0x69), (0xf2, 0x5e, 0x50)],
+                accent: (0xff, 0xa1, 0xae),
+                is_monochrome: false,
+            },
+            PrayerPeriod::Isha => AmbientPalette {
+                colors: [(0x0b, 0x16, 0x4b), (0x19, 0x35, 0x82), (0x26, 0x4b, 0xac)],
+                accent: (0xa7, 0xbe, 0xff),
+                is_monochrome: false,
+            },
+        }
+    } else {
+        match period {
+            PrayerPeriod::Fajr => AmbientPalette {
+                colors: [(0x51, 0x30, 0xae), (0x80, 0x43, 0xc7), (0xbc, 0x60, 0xc2)],
+                accent: (0x65, 0x30, 0x9c),
+                is_monochrome: false,
+            },
+            PrayerPeriod::Sunrise => AmbientPalette {
+                colors: [(0xde, 0x62, 0x11), (0xf4, 0x94, 0x12), (0xf1, 0xaf, 0x23)],
+                accent: (0x93, 0x40, 0x00),
+                is_monochrome: false,
+            },
+            PrayerPeriod::Dhuhr => AmbientPalette {
+                colors: [(0x00, 0x65, 0xc8), (0x00, 0x8f, 0xdb), (0x10, 0xae, 0xda)],
+                accent: (0x00, 0x56, 0x9a),
+                is_monochrome: false,
+            },
+            PrayerPeriod::Asr => AmbientPalette {
+                colors: [(0x00, 0x7e, 0x79), (0x16, 0x9a, 0x78), (0x95, 0xb8, 0x45)],
+                accent: (0x00, 0x63, 0x4d),
+                is_monochrome: false,
+            },
+            PrayerPeriod::Maghrib => AmbientPalette {
+                colors: [(0x99, 0x23, 0x5d), (0xd3, 0x28, 0x61), (0xf3, 0x4d, 0x52)],
+                accent: (0x96, 0x24, 0x4b),
+                is_monochrome: false,
+            },
+            PrayerPeriod::Isha => AmbientPalette {
+                colors: [(0x11, 0x2d, 0x78), (0x24, 0x43, 0x9d), (0x3d, 0x5b, 0xb6)],
+                accent: (0x22, 0x3f, 0x83),
+                is_monochrome: false,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Particle {
     x: f32,
@@ -215,6 +311,9 @@ pub(crate) struct IslandAtmosphereState {
     last_tick: Option<Instant>,
     size_dips: (f32, f32),
     surface: Option<(IDCompositionSurface, u32, u32)>,
+    /// Key of the last successfully drawn static (Prayer) sky: identical key means the
+    /// retained surface already holds the exact pixels, so redraws are skipped entirely.
+    static_cache: Option<(AtmosphereScene, u32, u32, bool)>,
     particles: Vec<Particle>,
     splashes: Vec<Splash>,
     meteor: Option<Meteor>,
@@ -232,6 +331,7 @@ impl Default for IslandAtmosphereState {
             last_tick: None,
             size_dips: (0.0, 0.0),
             surface: None,
+            static_cache: None,
             particles: Vec::new(),
             splashes: Vec::new(),
             meteor: None,
@@ -260,6 +360,7 @@ impl IslandAtmosphereState {
 
     pub(crate) fn release_surface(&mut self) {
         self.surface = None;
+        self.static_cache = None;
         self.last_tick = None;
     }
 
@@ -300,6 +401,11 @@ impl IslandAtmosphereState {
     }
 
     pub(crate) fn step(&mut self, scene: AtmosphereScene, w: f32, h: f32) {
+        if !scene.is_animated() {
+            // Static prayer skies never simulate particles or advance time; their
+            // surface is drawn once and cached by `render_surface`.
+            return;
+        }
         self.ensure_particles(w, h);
         let now = Instant::now();
         let dt = self
@@ -429,6 +535,9 @@ impl IslandAtmosphereState {
                     self.meteor = None;
                 }
             }
+            // Prayer skies are static: the early `is_animated` return above keeps this
+            // arm unreachable, but it stays explicit so the scene set stays exhaustive.
+            AtmosphereScene::Prayer { .. } => {}
         }
     }
 
@@ -446,10 +555,27 @@ impl IslandAtmosphereState {
     ) -> Result<IDCompositionSurface> {
         let w = width_dips.max(1.0);
         let h = height_dips.max(1.0);
-        self.ensure_particles(w, h);
+        let is_static = matches!(scene, AtmosphereScene::Prayer { .. });
         let dpi = dpi.max(0.5);
         let w_px = (w * dpi).ceil().max(1.0) as u32;
         let h_px = (h * dpi).ceil().max(1.0) as u32;
+        // Static prayer skies: on a key match the retained surface already holds the
+        // exact pixels, so skip BeginDraw/EndDraw and every redundant D2D stroke. Only
+        // a key miss (period change, resize, DPI or theme flip, device replacement) pays
+        // for one redraw.
+        if is_static
+            && self.static_cache.is_some_and(|(cached, sw, sh, dark)| {
+                cached == scene && sw == w_px && sh == h_px && dark == is_dark
+            })
+            && let Some((existing, sw, sh)) = &self.surface
+            && *sw == w_px
+            && *sh == h_px
+        {
+            return Ok(existing.clone());
+        }
+        if !is_static {
+            self.ensure_particles(w, h);
+        }
         let surface = match &self.surface {
             Some((existing, sw, sh)) if *sw == w_px && *sh == h_px => existing.clone(),
             _ => {
@@ -532,11 +658,18 @@ impl IslandAtmosphereState {
                 AtmosphereScene::Clock { minutes_of_day } => {
                     draw_clock_sky(dcomp, &dc, w, h, is_dark, minutes_of_day, particles, meteor)
                 }
+                AtmosphereScene::Prayer { period } => {
+                    draw_prayer_sky(dcomp, &dc, w, h, is_dark, period)
+                }
             }
         };
         let end_res = unsafe { surface.EndDraw() };
         draw_res?;
         end_res?;
+        if is_static {
+            // Mark the static sky valid only after a fully successful draw.
+            self.static_cache = Some((scene, w_px, h_px, is_dark));
+        }
         Ok(surface)
     }
 }
@@ -1344,6 +1477,501 @@ unsafe fn draw_clock_sky(
             );
         }
         let _ = D2D1_ALPHA_MODE_PREMULTIPLIED;
+        Ok(())
+    }
+}
+
+// ---- Static six-period prayer sky (photometric sun / moon optics) ----
+
+/// Wide, flat soft glow: like [`draw_radial_glow`] but with independent x/y radii,
+/// used for horizon haze bands and reflection shimmer.
+unsafe fn draw_flat_glow(
+    dc: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+    stops: &[D2D1_GRADIENT_STOP],
+) -> Result<()> {
+    unsafe {
+        let col = make_stops(dc, stops)?;
+        let brush = dc.CreateRadialGradientBrush(
+            &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center: Vector2 { X: cx, Y: cy },
+                gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 },
+                radiusX: rx,
+                radiusY: ry,
+            },
+            None,
+            &col,
+        )?;
+        dc.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: Vector2 { X: cx, Y: cy },
+                radiusX: rx,
+                radiusY: ry,
+            },
+            &brush,
+        );
+        Ok(())
+    }
+}
+
+/// Horizontal mist line whose alpha tapers to zero at both ends (first-light line,
+/// horizon sheen): never a hard 1px stick.
+unsafe fn draw_tapered_line(
+    dc: &ID2D1DeviceContext,
+    x1: f32,
+    x2: f32,
+    y: f32,
+    thickness: f32,
+    color: Rgb,
+    peak_alpha: f32,
+) -> Result<()> {
+    unsafe {
+        let col = make_stops(
+            dc,
+            &[
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: rgba(color.0, color.1, color.2, 0.0),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.5,
+                    color: rgba(color.0, color.1, color.2, peak_alpha),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: rgba(color.0, color.1, color.2, 0.0),
+                },
+            ],
+        )?;
+        let brush = dc.CreateLinearGradientBrush(
+            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: Vector2 { X: x1, Y: y },
+                endPoint: Vector2 { X: x2, Y: y },
+            },
+            None,
+            &col,
+        )?;
+        dc.FillRectangle(
+            &D2D_RECT_F {
+                left: x1,
+                top: y - thickness * 0.5,
+                right: x2,
+                bottom: y + thickness * 0.5,
+            },
+            &brush,
+        );
+        Ok(())
+    }
+}
+
+/// Per-period solar optics tint triple: (atmospheric scatter bloom, Mie corona, limb).
+fn solar_tints(period: crate::widgets::telemetry::PrayerPeriod) -> (Rgb, Rgb, Rgb) {
+    use crate::widgets::telemetry::PrayerPeriod;
+    match period {
+        PrayerPeriod::Sunrise => ((0xf5, 0x91, 0x19), (0xff, 0xe9, 0xb8), (0xff, 0x9b, 0x42)),
+        PrayerPeriod::Dhuhr => ((0xbf, 0xe8, 0xff), (0xff, 0xff, 0xff), (0xff, 0xd5, 0x7a)),
+        PrayerPeriod::Asr => ((0xd9, 0xc7, 0x6a), (0xff, 0xf3, 0xc4), (0xff, 0xd5, 0x7a)),
+        // Maghrib melts into molten coral dusk.
+        PrayerPeriod::Maghrib => ((0xf2, 0x5e, 0x50), (0xff, 0xd1, 0x9e), (0xff, 0x9b, 0x42)),
+        PrayerPeriod::Fajr | PrayerPeriod::Isha => {
+            ((0xe0, 0xe7, 0xff), (0xe8, 0xf0, 0xff), (0xe8, 0xf0, 0xff))
+        }
+    }
+}
+
+/// Layered photometric solar rendering per the approved spec: outer atmospheric
+/// scatter bloom (r ~ 5.4x core), inner Mie forward-scattering corona (r ~ 2.2x core)
+/// and a limb-darkened incandescent core fading softly at the edge. No flat vector
+/// circles, no hard cutouts.
+unsafe fn draw_solar_optics(
+    dc: &ID2D1DeviceContext,
+    cx: f32,
+    cy: f32,
+    core_r: f32,
+    is_dark: bool,
+    period: crate::widgets::telemetry::PrayerPeriod,
+    corona_scale: f32,
+) -> Result<()> {
+    unsafe {
+        let (bloom, corona, limb) = solar_tints(period);
+        let tight = period == crate::widgets::telemetry::PrayerPeriod::Dhuhr;
+        // 1. Outer atmospheric scatter bloom.
+        draw_radial_glow(
+            dc,
+            cx,
+            cy,
+            core_r * (if tight { 4.8 } else { 5.6 }),
+            &[
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: rgba(bloom.0, bloom.1, bloom.2, if is_dark { 0.28 } else { 0.22 }),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.52,
+                    color: rgba(bloom.0, bloom.1, bloom.2, if is_dark { 0.09 } else { 0.07 }),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: rgba(bloom.0, bloom.1, bloom.2, 0.0),
+                },
+            ],
+        )?;
+        // 2. Inner Mie forward-scattering corona.
+        draw_radial_glow(
+            dc,
+            cx,
+            cy,
+            core_r * 2.2 * corona_scale,
+            &[
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: rgba(
+                        corona.0,
+                        corona.1,
+                        corona.2,
+                        if is_dark { 0.52 } else { 0.42 },
+                    ),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.5,
+                    color: rgba(
+                        corona.0,
+                        corona.1,
+                        corona.2,
+                        if is_dark { 0.16 } else { 0.12 },
+                    ),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: rgba(corona.0, corona.1, corona.2, 0.0),
+                },
+            ],
+        )?;
+        // 3. Limb-darkened incandescent solar core.
+        draw_radial_glow(
+            dc,
+            cx,
+            cy,
+            core_r,
+            &[
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: rgba(0xff, 0xfd, 0xf2, if is_dark { 0.90 } else { 0.78 }),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.72,
+                    color: rgba(limb.0, limb.1, limb.2, 0.55),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: rgba(limb.0, limb.1, limb.2, 0.0),
+                },
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+/// Feathered horizon haze: a wide flat elliptical mist band that tapers to zero at
+/// every edge, plus a soft specular sheen along the horizon boundary.
+unsafe fn draw_haze_band(
+    dc: &ID2D1DeviceContext,
+    cx: f32,
+    horizon_y: f32,
+    span_x: f32,
+    band_h: f32,
+    color: Rgb,
+    is_dark: bool,
+) -> Result<()> {
+    unsafe {
+        let peak = if is_dark { 0.30 } else { 0.22 };
+        draw_flat_glow(
+            dc,
+            cx,
+            horizon_y,
+            span_x,
+            band_h,
+            &[
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: rgba(color.0, color.1, color.2, peak),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.55,
+                    color: rgba(color.0, color.1, color.2, peak * 0.45),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: rgba(color.0, color.1, color.2, 0.0),
+                },
+            ],
+        )?;
+        draw_tapered_line(
+            dc,
+            cx - span_x * 0.62,
+            cx + span_x * 0.62,
+            horizon_y,
+            1.4,
+            color,
+            peak * 0.75,
+        )?;
+        Ok(())
+    }
+}
+
+/// Soft light reflection shimmer beneath a solar period (Sunrise, Asr, Maghrib).
+unsafe fn draw_reflection_shimmer(
+    dc: &ID2D1DeviceContext,
+    cx: f32,
+    below_y: f32,
+    length: f32,
+    color: Rgb,
+    is_dark: bool,
+) -> Result<()> {
+    unsafe {
+        draw_flat_glow(
+            dc,
+            cx,
+            below_y,
+            length * 0.5,
+            length * 0.18,
+            &[
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: rgba(color.0, color.1, color.2, if is_dark { 0.20 } else { 0.14 }),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.6,
+                    color: rgba(color.0, color.1, color.2, if is_dark { 0.08 } else { 0.05 }),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: rgba(color.0, color.1, color.2, 0.0),
+                },
+            ],
+        )
+    }
+}
+
+/// One softly glowing pinpoint star (multi-opacity glow + crisp core).
+unsafe fn draw_star(dc: &ID2D1DeviceContext, x: f32, y: f32, r: f32, is_dark: bool) -> Result<()> {
+    unsafe {
+        draw_radial_glow(
+            dc,
+            x,
+            y,
+            r * 3.2,
+            &[
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: rgba(0xe8, 0xf0, 0xff, if is_dark { 0.55 } else { 0.42 }),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: rgba(0xe8, 0xf0, 0xff, 0.0),
+                },
+            ],
+        )?;
+        let brush = dc.CreateSolidColorBrush(
+            &rgba(0xf4, 0xf7, 0xff, if is_dark { 0.92 } else { 0.72 }),
+            None,
+        )?;
+        dc.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: Vector2 { X: x, Y: y },
+                radiusX: r,
+                radiusY: r,
+            },
+            &brush,
+        );
+        Ok(())
+    }
+}
+
+/// The still six-period prayer sky: layered photometric sun/moon optics in clean
+/// monochrome celestial geometry. Static by design - `render_surface` draws it once
+/// per (period, size, theme) key and then reuses the cached surface.
+unsafe fn draw_prayer_sky(
+    dcomp: &DcompEngine,
+    dc: &ID2D1DeviceContext,
+    w: f32,
+    h: f32,
+    is_dark: bool,
+    period: crate::widgets::telemetry::PrayerPeriod,
+) -> Result<()> {
+    use crate::widgets::telemetry::PrayerPeriod;
+    unsafe {
+        let compact = h < 80.0;
+        let scale = if compact { 0.5 } else { 1.0 };
+        let (fx, fy, core_r) = match period {
+            PrayerPeriod::Fajr => (0.17, 0.65, 7.0),
+            PrayerPeriod::Sunrise => (0.26, 0.68, 9.0),
+            PrayerPeriod::Dhuhr => (0.53, 0.15, 6.0),
+            PrayerPeriod::Asr => (0.72, 0.39, 7.0),
+            PrayerPeriod::Maghrib => (0.82, 0.70, 9.0),
+            PrayerPeriod::Isha => (0.73, 0.23, 9.0),
+        };
+        let cx = fx * w;
+        let cy = if compact {
+            (fy * h).clamp(8.0, 30.0)
+        } else {
+            fy * h
+        };
+        let r = core_r * scale;
+        let pal = prayer_ambient_palette(period, is_dark);
+
+        match period {
+            PrayerPeriod::Fajr => {
+                // Low eastern crescent with a cool lunar halo, glowing twilight mist
+                // and the tapered lilac first-light line beneath.
+                draw_radial_glow(
+                    dc,
+                    cx,
+                    cy,
+                    r * 3.4,
+                    &[
+                        D2D1_GRADIENT_STOP {
+                            position: 0.0,
+                            color: rgba(0xe0, 0xe7, 0xff, if is_dark { 0.24 } else { 0.18 }),
+                        },
+                        D2D1_GRADIENT_STOP {
+                            position: 1.0,
+                            color: rgba(0xe0, 0xe7, 0xff, 0.0),
+                        },
+                    ],
+                )?;
+                draw_crescent_moon(dcomp, dc, cx, cy, r, if is_dark { 0.84 } else { 0.68 })?;
+                let horizon = cy + r * 1.7;
+                draw_haze_band(
+                    dc,
+                    cx,
+                    horizon,
+                    w * 0.42,
+                    if compact { 3.0 } else { 8.0 },
+                    pal.accent,
+                    is_dark,
+                )?;
+                draw_tapered_line(
+                    dc,
+                    cx - 20.0 * scale,
+                    cx + 20.0 * scale,
+                    horizon + 2.0 * scale,
+                    1.1,
+                    pal.accent,
+                    if is_dark { 0.50 } else { 0.38 },
+                )?;
+            }
+            PrayerPeriod::Sunrise => {
+                // Rising half-disc clipped softly into the dawn haze, gold horizon
+                // mist and a reflection shimmer beneath.
+                draw_haze_band(
+                    dc,
+                    cx,
+                    cy,
+                    w * 0.46,
+                    if compact { 3.4 } else { 10.0 },
+                    pal.accent,
+                    is_dark,
+                )?;
+                dc.PushAxisAlignedClip(
+                    &D2D_RECT_F {
+                        left: 0.0,
+                        top: 0.0,
+                        right: w,
+                        bottom: cy,
+                    },
+                    windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
+                let solar_res = draw_solar_optics(dc, cx, cy, r, is_dark, period, 1.0);
+                dc.PopAxisAlignedClip();
+                solar_res?;
+                draw_reflection_shimmer(
+                    dc,
+                    cx,
+                    cy + r * 1.2,
+                    if compact { 12.0 } else { 26.0 },
+                    pal.accent,
+                    is_dark,
+                )?;
+            }
+            PrayerPeriod::Dhuhr => {
+                // High full disc with a tight white corona over a clear horizon.
+                draw_solar_optics(dc, cx, cy, r, is_dark, period, 0.72)?;
+            }
+            PrayerPeriod::Asr => {
+                // Westward full disc with a warm glint and a lower reflection.
+                draw_solar_optics(dc, cx, cy, r, is_dark, period, 1.0)?;
+                draw_reflection_shimmer(
+                    dc,
+                    cx,
+                    cy + 12.0 * scale,
+                    if compact { 11.0 } else { 22.0 },
+                    pal.accent,
+                    is_dark,
+                )?;
+            }
+            PrayerPeriod::Maghrib => {
+                // Setting sliver melting into a molten coral horizon: only the top
+                // of the disc stays above the haze band.
+                let horizon = cy - (r - 3.0 * scale);
+                dc.PushAxisAlignedClip(
+                    &D2D_RECT_F {
+                        left: 0.0,
+                        top: 0.0,
+                        right: w,
+                        bottom: horizon,
+                    },
+                    windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
+                let solar_res = draw_solar_optics(dc, cx, cy, r, is_dark, period, 1.0);
+                dc.PopAxisAlignedClip();
+                solar_res?;
+                draw_haze_band(
+                    dc,
+                    cx,
+                    horizon,
+                    w * 0.44,
+                    if compact { 5.0 } else { 14.0 },
+                    pal.accent,
+                    is_dark,
+                )?;
+                draw_reflection_shimmer(
+                    dc,
+                    cx,
+                    horizon + if compact { 4.0 } else { 9.0 },
+                    if compact { 12.0 } else { 28.0 },
+                    pal.accent,
+                    is_dark,
+                )?;
+            }
+            PrayerPeriod::Isha => {
+                // High crescent with a lunar halo and two fixed softly glowing stars.
+                draw_radial_glow(
+                    dc,
+                    cx,
+                    cy,
+                    r * 3.4,
+                    &[
+                        D2D1_GRADIENT_STOP {
+                            position: 0.0,
+                            color: rgba(0xe0, 0xe7, 0xff, if is_dark { 0.24 } else { 0.18 }),
+                        },
+                        D2D1_GRADIENT_STOP {
+                            position: 1.0,
+                            color: rgba(0xe0, 0xe7, 0xff, 0.0),
+                        },
+                    ],
+                )?;
+                draw_crescent_moon(dcomp, dc, cx, cy, r, if is_dark { 0.84 } else { 0.68 })?;
+                draw_star(dc, cx - 16.0 * scale, cy - 4.0 * scale, 1.0, is_dark)?;
+                if !compact {
+                    draw_star(dc, cx + 13.0 * scale, cy + 6.0 * scale, 1.0, is_dark)?;
+                }
+            }
+        }
         Ok(())
     }
 }

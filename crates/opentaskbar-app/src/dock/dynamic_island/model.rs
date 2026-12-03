@@ -360,6 +360,42 @@ impl DynamicIslandManager {
         if is_modal_flyout_active() {
             return;
         }
+        if let Some(win) = self.owner_mut()
+            && let Some(ev) = win.runtime.get().take_pending_prayer_reminder()
+        {
+            let start = ev.event_utc_sec - i64::from(ev.lead_minutes) * 60;
+            let now = crate::widgets::telemetry::now_unix_sec().unwrap_or_default();
+            if (start..start + 60).contains(&now)
+                && win.settings.prayer_reminder_enabled
+                && !win.settings.focus_mode
+                && !win.fullscreen_on_monitor()
+            {
+                let name = ev.period.localized();
+                let title = if ev.lead_minutes == 0 {
+                    name
+                } else {
+                    loc::t_fmt(
+                        "PrayerReminderTitleLead",
+                        &[&name, &ev.lead_minutes.to_string()],
+                    )
+                };
+                let time = crate::widgets::telemetry::format_prayer_time(
+                    ev.event_utc_sec / 60,
+                    ev.offset_min,
+                    win.settings.clock_24_hour,
+                );
+                let body = format!("{time} · {}", win.settings.prayer_city);
+                self.push_notification(IslandNotification {
+                    prayer_reminder: true,
+                    id: (1u64 << 63) | ev.event_utc_sec.unsigned_abs(),
+                    app_name: loc::t("WidgetPrayer"),
+                    title,
+                    body,
+                    timestamp_unix: start.unsigned_abs(),
+                    target_hwnd: 0,
+                });
+            }
+        }
         for win in self.windows.values_mut() {
             win.tick();
         }

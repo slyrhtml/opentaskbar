@@ -189,6 +189,24 @@ impl SettingsView {
                 sample = true;
                 "42".clone_into(value);
             }
+            WidgetChipSpec::Prayer {
+                available,
+                period,
+                next_name,
+                next_time,
+                countdown,
+                city,
+                status,
+            } if !*available => {
+                sample = true;
+                *available = true;
+                *period = Some(crate::widgets::telemetry::PrayerPeriod::Asr);
+                *next_name = loc::t("PrayerMaghrib");
+                "17:41".clone_into(next_time);
+                *countdown = Some(loc::t_fmt("PrayerRemaining", &["42"]));
+                "Ankara".clone_into(city);
+                *status = None;
+            }
             _ => {}
         }
         let chip_width = if sample {
@@ -337,6 +355,33 @@ impl SettingsView {
                         );
                     }
                     chip(row)
+                }
+            }
+            WidgetChipSpec::Prayer {
+                available,
+                period: _,
+                next_name,
+                next_time,
+                countdown,
+                city,
+                status,
+            } => {
+                if !available {
+                    chip(txt(11.0, sub, status.clone().unwrap_or_default()))
+                } else {
+                    let primary = if next_name.is_empty() {
+                        next_time.clone()
+                    } else {
+                        format!("{next_name} · {next_time}")
+                    };
+                    let secondary = countdown.clone().unwrap_or_else(|| city.clone());
+                    chip(
+                        hrow(7.0).child(icon_glyph("\u{E708}", 13.0, sub)).child(
+                            vcol(0.0)
+                                .child(txt_w(11.0, gpui::FontWeight::SEMIBOLD, fg, primary))
+                                .child(txt(9.0, sub, secondary)),
+                        ),
+                    )
                 }
             }
             WidgetChipSpec::DayProgress {

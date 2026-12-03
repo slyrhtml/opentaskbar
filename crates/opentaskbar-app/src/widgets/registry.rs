@@ -205,6 +205,17 @@ pub const BUILTINS: &[WidgetDescriptor] = &[
         ShrinkPriority::Early,
     ),
     catalog_wd(
+        "prayer",
+        "Prayer Times",
+        "WidgetPrayer",
+        "Time & Weather",
+        152.0,
+        true,
+        true,
+        HardwareNeed::None,
+        ShrinkPriority::Early,
+    ),
+    catalog_wd(
         "weather",
         "Weather",
         "WidgetWeather",
@@ -567,12 +578,12 @@ pub fn descriptor_has_settings(id: &str) -> bool {
     descriptor_for(id).is_some_and(|w| w.has_settings)
 }
 
-/// The five widgets with inline settings rows inside their catalog card. Distinct from
+/// The built-in widgets with inline settings rows inside their catalog card. Distinct from
 /// `has_settings`, which drives the Configure button and covers more widgets.
 pub fn widget_has_inline_settings(id: &str) -> bool {
     matches!(
         canonical_widget_id(id),
-        "clock" | "weather" | "stats" | "bluetoothbattery" | "focus"
+        "clock" | "prayer" | "weather" | "stats" | "bluetoothbattery" | "focus"
     )
 }
 
@@ -652,6 +663,11 @@ pub fn clock_width_dips(settings: &DockSettings) -> f32 {
 /// Dynamic Weather chip width (`196` full with Hi/Lo range, `152` compact).
 pub fn weather_width_dips(compact: bool) -> f32 {
     if compact { 152.0 } else { 196.0 }
+}
+
+/// Dynamic Prayer chip width (`152` full two-line layout, `90` compact single time line).
+pub fn prayer_width_dips(compact: bool) -> f32 {
+    if compact { 90.0 } else { 152.0 }
 }
 
 /// Dynamic Storage chip width from fixed drives only + compact mode (`primary_only`).
@@ -736,7 +752,12 @@ impl WidgetOption {
         let q = query.trim().to_ascii_lowercase();
         let localized_name = super::widget_name(self.descriptor.id);
         let localized_category = self.localized_category();
+        let extra_match = self.descriptor.id == "prayer"
+            && ["namaz", "adhan", "ezan", "fajr", "imsak"]
+                .iter()
+                .any(|kw| kw.contains(&q));
         q.is_empty()
+            || extra_match
             || self.descriptor.name.to_ascii_lowercase().contains(&q)
             || localized_name.to_ascii_lowercase().contains(&q)
             || self.descriptor.id.to_ascii_lowercase().contains(&q)

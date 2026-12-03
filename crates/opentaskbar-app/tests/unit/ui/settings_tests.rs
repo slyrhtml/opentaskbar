@@ -549,6 +549,7 @@ fn dock_hide_toggle_target_rows_match_search_row_ids() {
         include_str!("../../../src/ui/settings/pages/displays.rs"),
         include_str!("../../../src/ui/settings/pages/dock.rs"),
         include_str!("../../../src/ui/settings/pages/island.rs"),
+        include_str!("../../../src/ui/settings/pages/prayer.rs"),
         include_str!("../../../src/ui/settings/pages/preferences.rs"),
         include_str!("../../../src/ui/settings/pages/search.rs"),
         include_str!("../../../src/ui/settings/pages/themes.rs"),

@@ -11,6 +11,7 @@ impl WidgetRuntime {
             return spec;
         }
         match id {
+            "prayer" => self.prayer_flyout(settings),
             "clock" => {
                 self.tick_timers(settings);
                 let info = telemetry::local_clock_info();
@@ -57,6 +58,7 @@ impl WidgetRuntime {
                 spec
             }
             _ => FlyoutSpec {
+                atmosphere: None,
                 title: String::new(),
                 subtitle: None,
                 width_dips: 280.0,

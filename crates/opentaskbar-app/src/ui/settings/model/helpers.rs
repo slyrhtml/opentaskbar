@@ -286,6 +286,7 @@ pub fn dock_top_gap_stepper_bounds(unit: DockGapUnit) -> (i32, i32, i32) {
 /// field, so the single UI-owned table is the authoritative mapping.
 pub const WIDGET_GLYPHS: &[(&str, &str)] = &[
     ("clock", "\u{E823}"),
+    ("prayer", "\u{E708}"),
     ("weather", "\u{E753}"),
     ("dayprogress", "\u{E706}"),
     ("stopwatch", "\u{E916}"),
@@ -371,6 +372,11 @@ pub fn setting_description_key(id: &str) -> Option<&'static str> {
         "DateStyleDayShort" => "SettingDescDateStyleDayShort",
         "ClockDateLayout" => "SettingDescClockDateLayout",
         "ClockDateFormat" => "SettingDescClockDateFormat",
+        "PrayerCountryLabel" => "SettingDescWeatherCountry",
+        "PrayerCityLabel" => "SettingDescWeatherCity",
+        "PrayerMethodLabel" => "WidgetPrayerDescription",
+        "PrayerReminders" => "PrayerRemindersDesc",
+        "PrayerReminderAtTime" => "PrayerRemindersDesc",
         "WeatherUnit" => "SettingDescWeatherUnit",
         "WeatherCompactMode" => "SettingDescWeatherCompactMode",
         "Cpu" => "SettingDescCpu",
@@ -828,6 +834,12 @@ pub struct SettingsView {
     /// True while the displayed location came from the automatic geolocation probe.
     pub weather_auto_applied: bool,
     pub weather_reload_generation: u64,
+    /// Independent searchable picker state for Prayer Times (separate from Weather).
+    pub prayer_country_picker: SearchableDropdownState,
+    pub prayer_city_picker: SearchableDropdownState,
+    pub prayer_country_picker_focus: FocusHandle,
+    pub prayer_city_picker_focus: FocusHandle,
+    pub prayer_reload_generation: u64,
     pub theme_category: usize,
     pub token_name: String,
     pub token_apply_status: String,
@@ -1024,6 +1036,18 @@ mod deep_link_tests {
                 "aiusage_copilot".to_owned()
             ]),
             Some("aiusage_copilot")
+        );
+        assert_eq!(
+            settings_widget_deep_link([
+                "--settings".to_owned(),
+                "--settings-widget".to_owned(),
+                "prayer".to_owned()
+            ]),
+            Some("prayer")
+        );
+        assert_eq!(
+            settings_widget_deep_link(["--settings-widget=Prayer".to_owned()]),
+            Some("prayer")
         );
     }
 

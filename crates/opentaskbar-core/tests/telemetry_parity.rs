@@ -111,9 +111,29 @@ fn formatted_labels_keep_their_placeholders_replaceable() {
 }
 
 #[test]
+fn prayer_reminder_templates_keep_their_placeholders_replaceable() {
+    for tag in LANGS {
+        let formatted = i18n::tr(tag, "PrayerReminderTitleLead")
+            .replace("{0}", "Asr")
+            .replace("{1}", "5");
+        assert!(formatted.contains("Asr"), "{tag}: {formatted}");
+        assert!(formatted.contains('5'), "{tag}: {formatted}");
+        assert!(
+            !formatted.contains("{0}") && !formatted.contains("{1}"),
+            "{tag}: {formatted}"
+        );
+        let remaining = i18n::tr(tag, "PrayerRemaining").replace("{0}", "42");
+        assert!(
+            remaining.contains("42") && !remaining.contains("{0}"),
+            "{tag}: {remaining}"
+        );
+    }
+}
+
+#[test]
 fn locale_key_counts_stay_at_the_contract_value() {
     for tag in LANGS {
-        assert_eq!(i18n::key_count(tag), 1975, "{tag} key count drifted");
+        assert_eq!(i18n::key_count(tag), 2014, "{tag} key count drifted");
     }
 }
 

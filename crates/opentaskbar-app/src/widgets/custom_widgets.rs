@@ -1543,6 +1543,7 @@ fn flyout_from_value(value: &Value) -> Option<FlyoutSpec> {
         .filter_map(block_from_value)
         .collect();
     Some(FlyoutSpec {
+        atmosphere: None,
         title: str_field(flyout, "title"),
         subtitle: opt_str_field(flyout, "subtitle"),
         width_dips: num_field(flyout, "width", 280.0).clamp(180.0, 640.0) as f32,
@@ -1739,6 +1740,7 @@ pub fn flyout(id: &str) -> Option<FlyoutSpec> {
     drop(snapshot);
     if unavailable {
         Some(FlyoutSpec {
+            atmosphere: None,
             title: super::widget_name(id),
             subtitle: None,
             width_dips: 280.0,

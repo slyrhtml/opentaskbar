@@ -231,6 +231,25 @@ impl DynamicIslandWindow {
 
     /// Ends the active overlay; the next queued one (if any) takes its place, otherwise the
     /// island returns to its resting presentation (or hides again in `Closed` mode).
+    pub(crate) fn next_overlay(&mut self) -> Option<IslandOverlay> {
+        while let Some(next) = self.overlay_queue.pop_front() {
+            if let IslandOverlay::Notification(n) = &next
+                && n.prayer_reminder
+                && (!self.settings.is_widget_enabled("prayer")
+                    || !self.settings.prayer_reminder_enabled
+                    || self.settings.focus_mode
+                    || self.fullscreen_on_monitor()
+                    || !crate::widgets::telemetry::now_unix_sec().is_some_and(|now| {
+                        (n.timestamp_unix..n.timestamp_unix + 60).contains(&now.unsigned_abs())
+                    }))
+            {
+                continue;
+            }
+            return Some(next);
+        }
+        None
+    }
+
     pub(crate) fn finish_overlay(&mut self) {
         // SAFETY: `self.hwnd` is this island's live window.
         unsafe {
@@ -243,7 +262,7 @@ impl DynamicIslandWindow {
         self.overlay_layout = None;
         self.hovered_overlay_btn = None;
         self.pressed_overlay_btn = None;
-        if let Some(next) = self.overlay_queue.pop_front() {
+        if let Some(next) = self.next_overlay() {
             self.start_overlay(next);
             return;
         }
@@ -999,6 +1018,10 @@ impl DynamicIslandWindow {
     pub(crate) fn activate_overlay_body(&mut self) {
         match self.active_overlay.as_deref() {
             Some(IslandOverlay::Notification(n)) => {
+                if n.prayer_reminder && n.target_hwnd == 0 {
+                    self.finish_overlay();
+                    return;
+                }
                 focus_target_window(n.target_hwnd);
                 self.finish_overlay();
             }

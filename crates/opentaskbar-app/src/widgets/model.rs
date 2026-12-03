@@ -110,6 +110,7 @@ pub struct WidgetRuntime {
     pub(crate) weather_width: f32,
     pub(crate) storage_width: f32,
     pub(crate) bt_width: f32,
+    pub(crate) prayer_width: f32,
     /// Rolling 10-sample throughput history (bytes/sec) for the NetSpeed sparkline chip.
     pub(crate) net_down_history: VecDeque<u64>,
     pub(crate) net_up_history: VecDeque<u64>,
@@ -139,6 +140,20 @@ pub struct WidgetRuntime {
     pub(crate) weather_last_city: String,
     pub(crate) weather_fail_count: u32,
     pub(crate) weather_retry_at: Option<Instant>,
+    /// Enabled Prayer widget state. The struct itself is tiny; its contents stay
+    /// `None`/default until the widget is enabled and configured, so no thread,
+    /// timer, cache read or allocation happens before that.
+    pub(crate) prayer: std::sync::LazyLock<Arc<Mutex<telemetry::PrayerRuntime>>>,
+    /// Live-update handle of the open Prayer flyout (`is_closed()` once dismissed).
+    pub(crate) prayer_live_update:
+        std::sync::LazyLock<Arc<Mutex<Option<flyout::LiveUpdateHandle>>>>,
+    /// Last normalized prayer selection; a change reloads the cache and re-arms reminders.
+    pub(crate) prayer_last_key: Option<String>,
+    /// Reminder the tick coordinator accepted and the dock has not delivered yet.
+    pub(crate) pending_prayer_reminder: Option<telemetry::PendingPrayerReminder>,
+    /// Earliest automatic prayer transaction retry (back-off while offline); manual
+    /// refreshes ignore it.
+    pub(crate) prayer_retry_at: Option<Instant>,
     pub(crate) bt_battery: Arc<Mutex<telemetry::BluetoothBatteryCache>>,
     /// Revision-gated cache of the rendered `(name, percent)` Bluetooth HUD rows, so the
     /// 400 ms visibility tick clones the existing Vec instead of re-locking, re-labelling
@@ -257,6 +272,7 @@ impl WidgetRuntime {
             weather_width: 196.0,
             storage_width: 124.0,
             bt_width: 78.0,
+            prayer_width: 152.0,
             net_down_history: VecDeque::new(),
             net_up_history: VecDeque::new(),
             audio_vol: 50,
@@ -280,6 +296,11 @@ impl WidgetRuntime {
             weather_last_city: String::new(),
             weather_fail_count: 0,
             weather_retry_at: None,
+            prayer: std::sync::LazyLock::new(Default::default),
+            prayer_live_update: std::sync::LazyLock::new(Default::default),
+            prayer_last_key: None,
+            pending_prayer_reminder: None,
+            prayer_retry_at: None,
             bt_battery: Arc::new(Mutex::new(telemetry::BluetoothBatteryCache::default())),
             bt_summary_pairs: Mutex::new(None),
             wb_generation: Arc::new(AtomicU64::new(0)),

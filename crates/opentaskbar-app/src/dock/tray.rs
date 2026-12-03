@@ -1035,6 +1035,7 @@ pub(super) fn open_background_apps_flyout(
         loc::t_fmt("TrayAppsRunningMany", &[&apps.len().to_string()])
     };
     let spec = FlyoutSpec {
+        atmosphere: None,
         title: loc::t("TrayApps"),
         subtitle: Some(subtitle),
         width_dips: 336.0,

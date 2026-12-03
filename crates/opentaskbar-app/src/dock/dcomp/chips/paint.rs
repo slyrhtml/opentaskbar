@@ -2179,6 +2179,268 @@ impl DcompEngine {
                         0.92,
                     )?;
                 }
+                WidgetChipSpec::Prayer {
+                    available,
+                    period,
+                    next_name,
+                    next_time,
+                    countdown,
+                    city,
+                    status,
+                } => {
+                    if chrome != ChipChrome::Bare { draw_card(border_rgb)?; }
+                    // Opaque foreground ink per the reviewed contrast rule: hierarchy is
+                    // expressed through weight and size only, never through alpha, so
+                    // every period wash keeps >= 4.5:1 text contrast.
+                    let ink = if is_dark { (0xff, 0xff, 0xff) } else { (0x12, 0x12, 0x12) };
+                    let ink_c = color_rgba(ink.0, ink.1, ink.2, 1.0);
+                    let ink_brush = dc.CreateSolidColorBrush(&ink_c, None)?;
+                    // Atmospheric dock chrome: never in the frameless island chrome (the
+                    // island paints its own full-width sky), never while unconfigured or
+                    // unavailable, never under system Forced Colors.
+                    let period = period.filter(|_| *available);
+                    let forced_colors = crate::platform::win32::forced_colors_enabled();
+                    let atmosphere = chrome != ChipChrome::Bare && period.is_some() && !forced_colors;
+                    let pal6 = atmosphere
+                        .then(|| {
+                            period.map(|p| {
+                                crate::dock::dynamic_island::prayer_ambient_palette(
+                                    p, is_dark,
+                                )
+                            })
+                        })
+                        .flatten();
+                    if let Some(pal6) = pal6 {
+                        // Period gradient wash: the exact three sRGB stops as a diagonal
+                        // 0% -> 52% -> 100% mesh at restrained dock opacity (+hover/press).
+                        let boost = match interaction {
+                            WidgetInteraction::Idle => 0.0,
+                            WidgetInteraction::Hovered(_) => 0.06,
+                            WidgetInteraction::Pressed(_) => 0.10,
+                        };
+                        let wash_a = if is_dark { 0.38 + boost } else { 0.24 + boost };
+                        let stops = [
+                            D2D1_GRADIENT_STOP {
+                                position: 0.0,
+                                color: color_rgba(
+                                    pal6.colors[0].0,
+                                    pal6.colors[0].1,
+                                    pal6.colors[0].2,
+                                    wash_a,
+                                ),
+                            },
+                            D2D1_GRADIENT_STOP {
+                                position: 0.52,
+                                color: color_rgba(
+                                    pal6.colors[1].0,
+                                    pal6.colors[1].1,
+                                    pal6.colors[1].2,
+                                    wash_a,
+                                ),
+                            },
+                            D2D1_GRADIENT_STOP {
+                                position: 1.0,
+                                color: color_rgba(
+                                    pal6.colors[2].0,
+                                    pal6.colors[2].1,
+                                    pal6.colors[2].2,
+                                    wash_a,
+                                ),
+                            },
+                        ];
+                        let radius = card_style.radius(height_dips);
+                        let gradient = dc.CreateGradientStopCollection(
+                            &stops,
+                            D2D1_COLOR_SPACE_SRGB,
+                            D2D1_COLOR_SPACE_SRGB,
+                            D2D1_BUFFER_PRECISION_8BPC_UNORM,
+                            D2D1_EXTEND_MODE_CLAMP,
+                            D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
+                        )?;
+                        let wash = dc.CreateLinearGradientBrush(
+                            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                                startPoint: Vector2 { X: 0.0, Y: 0.0 },
+                                endPoint: Vector2 {
+                                    X: width_dips,
+                                    Y: height_dips,
+                                },
+                            },
+                            None,
+                            &gradient,
+                        )?;
+                        dc.FillRoundedRectangle(
+                            &rrect(0.0, 0.0, width_dips, height_dips, radius),
+                            &wash,
+                        );
+                        // Accent hairline rim (an explicit custom border color wins).
+                        let rim_col = border_rgb.unwrap_or(pal6.accent);
+                        let rim_a = match interaction {
+                            WidgetInteraction::Idle => 0.30,
+                            WidgetInteraction::Hovered(_) => 0.48,
+                            WidgetInteraction::Pressed(_) => 0.62,
+                        };
+                        let rim =
+                            dc.CreateSolidColorBrush(&color_rgba(rim_col.0, rim_col.1, rim_col.2, rim_a), None)?;
+                        dc.DrawRoundedRectangle(
+                            &rrect(0.5, 0.5, width_dips - 0.5, height_dips - 0.5, radius),
+                            &rim,
+                            1.0,
+                            None,
+                        );
+                    }
+                    if !*available {
+                        // Neutral standard chrome: status line (CTA, fetching, failure).
+                        let line = status.as_deref().unwrap_or("");
+                        if !line.is_empty() {
+                            let txt_w = measure_text_w(line, &fmt_11_l);
+                            let sx = ((width_dips - txt_w) * 0.5)
+                                .max(8.0)
+                                .min((width_dips - txt_w - 8.0).max(8.0));
+                            draw_text(
+                                line,
+                                &fmt_11_l,
+                                rect(sx, 0.0, width_dips - 4.0, height_dips),
+                                &ink_brush,
+                            );
+                        }
+                    } else {
+                        // Leading 14 DIP crescent tinted with the period accent
+                        // (opaque foreground ink in Forced Colors; neutral secondary ink otherwise).
+                        let crescent_col = if forced_colors {
+                            ink
+                        } else {
+                            pal6.as_ref().map_or(pal.text_secondary, |p| p.accent)
+                        };
+                        let crescent_a = if forced_colors {
+                            1.0
+                        } else if pal6.is_some() {
+                            if is_dark { 0.92 } else { 0.78 }
+                        } else {
+                            0.80
+                        };
+                        draw_chip_crescent(
+                            &self.d2d_factory,
+                            dc,
+                            15.0,
+                            cy,
+                            7.0,
+                            crescent_col,
+                            crescent_a,
+                        )?;
+                        // Reserve trailing breathing room for the micro-celestial motif.
+                        let has_motif =
+                            pal6.is_some() && width_dips >= 120.0 && chrome != ChipChrome::Bare;
+                        let text_l = 28.0;
+                        let text_r = if has_motif {
+                            (width_dips - 26.0).max(40.0)
+                        } else {
+                            width_dips - 8.0
+                        };
+                        let avail_w = (text_r - text_l).max(0.0);
+                        let time_w = measure_text_w(next_time, &fmt_11_b_l).max(0.0);
+                        let sep_w = measure_text_w(" · ", &fmt_11_b_l).max(4.0);
+                        let two_lines_fit = height_dips >= 28.0;
+                        if width_dips < 120.0 || avail_w < time_w + 18.0 {
+                            // Compact (or insufficient horizontal space): one bold time line, centered.
+                            let compact_w = measure_text_w(next_time, &fmt_13_b_l).max(0.0);
+                            let tx = (text_l + ((avail_w - compact_w) * 0.5)).max(text_l);
+                            draw_text(
+                                next_time,
+                                &fmt_13_b_l,
+                                rect(tx, 0.0, text_r, height_dips),
+                                &ink_brush,
+                            );
+                        } else {
+                            // Full / Strip / Paged: reserve measured time first, ellipsize name,
+                            // drop countdown if two measured lines exceed the chip height.
+                            let mid = height_dips * 0.5;
+                            let primary_top = if two_lines_fit {
+                                (mid - 12.0).max(1.0)
+                            } else {
+                                0.0
+                            };
+                            let primary_bot = if two_lines_fit {
+                                mid + 1.5
+                            } else {
+                                height_dips
+                            };
+                            let name_w = measure_text_w(next_name, &fmt_11_b_l).max(0.0);
+                            if name_w + sep_w + time_w <= avail_w {
+                                let summary = format!("{next_name} · {next_time}");
+                                draw_text(
+                                    &summary,
+                                    &fmt_11_b_l,
+                                    rect(text_l, primary_top, text_r, primary_bot),
+                                    &ink_brush,
+                                );
+                            } else {
+                                let name_r = (text_r - time_w - 6.0).max(text_l + 12.0);
+                                draw_text(
+                                    next_name,
+                                    &fmt_11_b_l,
+                                    rect(text_l, primary_top, name_r, primary_bot),
+                                    &ink_brush,
+                                );
+                                draw_text(
+                                    next_time,
+                                    &fmt_11_b_l,
+                                    rect((text_r - time_w).max(name_r + 2.0), primary_top, text_r, primary_bot),
+                                    &ink_brush,
+                                );
+                            }
+                            if two_lines_fit {
+                                if let Some(cd) = countdown.as_deref() {
+                                    draw_text(
+                                        cd,
+                                        &fmt_10_l,
+                                        rect(
+                                            text_l,
+                                            mid + 0.5,
+                                            text_r,
+                                            (mid + 12.5).min(height_dips - 2.0),
+                                        ),
+                                        &ink_brush,
+                                    );
+                                } else if !city.is_empty() {
+                                    draw_text(
+                                        city,
+                                        &fmt_10_l,
+                                        rect(
+                                            text_l,
+                                            mid + 0.5,
+                                            text_r,
+                                            (mid + 12.5).min(height_dips - 2.0),
+                                        ),
+                                        &ink_brush,
+                                    );
+                                }
+                            }
+                        }
+                        // Trailing micro-celestial motif (Full density, dock chrome only):
+                        // a static miniature of the period's sky in the trailing pocket.
+                        if has_motif
+                            && let Some(pal6) = pal6.as_ref()
+                            && let Some(period) = period
+                        {
+                            dc.PushAxisAlignedClip(
+                                &rect(0.0, 0.0, width_dips, height_dips),
+                                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                            );
+                            let motif_res = draw_prayer_chip_motif(
+                                &self.d2d_factory,
+                                dc,
+                                width_dips - 18.0,
+                                height_dips * 0.5,
+                                period,
+                                *pal6,
+                                is_dark,
+                                0.22,
+                            );
+                            dc.PopAxisAlignedClip();
+                            motif_res?;
+                        }
+                    }
+                }
                 WidgetChipSpec::Keyboard { code } => {
                     draw_card(border_rgb)?;
                     draw_text(code, &fmt_11_b_c, rect(0.0, 0.0, width_dips, height_dips), &p_brush);
@@ -2238,5 +2500,186 @@ impl DcompEngine {
             }
             Ok(())
         })
+    }
+}
+
+/// Static trailing micro-celestial motif for the atmospheric Prayer dock chip (Full
+/// density only): one 22 DIP accent halo plus a miniature of the period's photometric
+/// geometry at restrained chip alpha. Entirely static - cached with the chip surface.
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn draw_prayer_chip_motif(
+    factory: &ID2D1Factory1,
+    dc: &windows::Win32::Graphics::Direct2D::ID2D1RenderTarget,
+    cx: f32,
+    cy: f32,
+    period: crate::widgets::telemetry::PrayerPeriod,
+    pal: crate::widgets::media_ambient::AmbientPalette,
+    is_dark: bool,
+    halo_alpha: f32,
+) -> Result<()> {
+    use crate::widgets::telemetry::PrayerPeriod;
+    unsafe {
+        let body_a = if is_dark { 0.55 } else { 0.45 };
+        // Soft accent halo (22 DIP wide on chip / 44 DIP on flyout when scaled 2x).
+        let halo = dc.CreateGradientStopCollection(
+            &[
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: color_rgba(pal.accent.0, pal.accent.1, pal.accent.2, halo_alpha),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: color_rgba(pal.accent.0, pal.accent.1, pal.accent.2, 0.0),
+                },
+            ],
+            windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+        )?;
+        let halo_brush = dc.CreateRadialGradientBrush(
+            &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center: Vector2 { X: cx, Y: cy },
+                gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 },
+                radiusX: 11.0,
+                radiusY: 11.0,
+            },
+            None,
+            &halo,
+        )?;
+        dc.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: Vector2 { X: cx, Y: cy },
+                radiusX: 11.0,
+                radiusY: 11.0,
+            },
+            &halo_brush,
+        );
+        // Miniature photometric solar core (limb-darkened radial gradient).
+        let draw_mini_sun = |cx: f32, cy: f32, r: f32, limb: (u8, u8, u8)| -> Result<()> {
+            let stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: color_rgba(0xff, 0xfd, 0xf2, body_a),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.72,
+                    color: color_rgba(limb.0, limb.1, limb.2, body_a * 0.62),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: color_rgba(limb.0, limb.1, limb.2, 0.0),
+                },
+            ];
+            let col = dc.CreateGradientStopCollection(
+                &stops,
+                windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let brush = dc.CreateRadialGradientBrush(
+                &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    center: Vector2 { X: cx, Y: cy },
+                    gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 },
+                    radiusX: r,
+                    radiusY: r,
+                },
+                None,
+                &col,
+            )?;
+            dc.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: r,
+                    radiusY: r,
+                },
+                &brush,
+            );
+            Ok(())
+        };
+        // Flat miniature glow for horizon bands and reflections.
+        let draw_mini_band = |cx: f32, cy: f32, rx: f32, ry: f32| -> Result<()> {
+            let col = dc.CreateGradientStopCollection(
+                &[
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: color_rgba(pal.accent.0, pal.accent.1, pal.accent.2, body_a * 0.7),
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: color_rgba(pal.accent.0, pal.accent.1, pal.accent.2, 0.0),
+                    },
+                ],
+                windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let brush = dc.CreateRadialGradientBrush(
+                &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                    center: Vector2 { X: cx, Y: cy },
+                    gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 },
+                    radiusX: rx,
+                    radiusY: ry,
+                },
+                None,
+                &col,
+            )?;
+            dc.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: rx,
+                    radiusY: ry,
+                },
+                &brush,
+            );
+            Ok(())
+        };
+        match period {
+            PrayerPeriod::Fajr => {
+                draw_chip_crescent(factory, dc, cx, cy, 3.6, pal.accent, body_a)?;
+                draw_mini_band(cx, cy + 6.5, 7.0, 0.8)?;
+            }
+            PrayerPeriod::Sunrise => {
+                dc.PushAxisAlignedClip(
+                    &rect(cx - 24.0, cy - 24.0, cx + 24.0, cy),
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
+                let sun = draw_mini_sun(cx, cy, 4.0, (0xff, 0x9b, 0x42));
+                dc.PopAxisAlignedClip();
+                sun?;
+                draw_mini_band(cx, cy + 1.0, 8.0, 1.0)?;
+            }
+            PrayerPeriod::Dhuhr => {
+                draw_mini_sun(cx, cy - 0.5, 3.4, (0xff, 0xd5, 0x7a))?;
+                draw_mini_band(cx, cy, 5.5, 2.4)?;
+            }
+            PrayerPeriod::Asr => {
+                draw_mini_sun(cx, cy - 1.5, 3.8, (0xff, 0xd5, 0x7a))?;
+                draw_mini_band(cx, cy + 4.0, 5.0, 1.0)?;
+            }
+            PrayerPeriod::Maghrib => {
+                let horizon = cy - 0.8;
+                dc.PushAxisAlignedClip(
+                    &rect(cx - 24.0, cy - 24.0, cx + 24.0, horizon),
+                    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
+                let sun = draw_mini_sun(cx, cy + 2.0, 4.2, (0xff, 0x9b, 0x42));
+                dc.PopAxisAlignedClip();
+                sun?;
+                draw_mini_band(cx, horizon, 7.0, 1.1)?;
+            }
+            PrayerPeriod::Isha => {
+                draw_chip_crescent(factory, dc, cx, cy, 3.8, pal.accent, body_a)?;
+                let star = dc.CreateSolidColorBrush(&color_rgba(0xf4, 0xf7, 0xff, body_a), None)?;
+                dc.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: Vector2 {
+                            X: cx + 5.5,
+                            Y: cy + 3.0,
+                        },
+                        radiusX: 0.9,
+                        radiusY: 0.9,
+                    },
+                    &star,
+                );
+            }
+        }
+        Ok(())
     }
 }

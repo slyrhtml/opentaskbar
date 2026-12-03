@@ -368,6 +368,7 @@ pub fn build_speedtest_flyout(
     };
     blocks.push(FlyoutBlock::ButtonBar(buttons));
     FlyoutSpec {
+        atmosphere: None,
         title: loc::t("SpeedTestTitle"),
         subtitle: Some(loc::t_fmt(
             "SpeedTestParallelStreams",

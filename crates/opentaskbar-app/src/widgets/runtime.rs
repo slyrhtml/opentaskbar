@@ -226,6 +226,7 @@ const REL_MEDIA: u64 = 1 << 5;
 const REL_AUDIO: u64 = 1 << 6;
 const REL_KEYBOARD: u64 = 1 << 7;
 const REL_AI_USAGE: u64 = 1 << 8;
+const REL_PRAYER: u64 = 1 << 9;
 
 impl WidgetRuntime {
     /// Monotonic seconds on the media timeline clock.
@@ -518,6 +519,7 @@ impl WidgetRuntime {
             (REL_MEDIA, "media"),
             (REL_AUDIO, "audio"),
             (REL_KEYBOARD, "keyboard"),
+            (REL_PRAYER, "prayer"),
         ] {
             if settings.is_widget_enabled(id) {
                 mask |= bit;
@@ -639,6 +641,28 @@ impl WidgetRuntime {
         }
         if released & REL_KEYBOARD != 0 {
             self.keyboard_layouts_cache = None;
+        }
+        if released & REL_PRAYER != 0 {
+            {
+                let mut guard = self
+                    .prayer
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.release();
+                // Bump the generation so a transaction that is still in flight for the
+                // old selection can never commit into the fresh state.
+                guard.generation = guard.generation.wrapping_add(1);
+                guard.reset_reminder_baseline();
+            }
+            if let Ok(mut slot) = self.prayer_live_update.lock() {
+                *slot = None;
+            }
+            self.prayer = std::sync::LazyLock::new(Default::default);
+            self.prayer_live_update = std::sync::LazyLock::new(Default::default);
+            self.prayer_last_key = None;
+            self.pending_prayer_reminder = None;
+            self.prayer_retry_at = None;
+            self.prayer_width = prayer_width_dips(false);
         }
         if released & REL_AI_USAGE != 0 {
             if let Ok(mut cache) = self.ai_usage.lock() {
@@ -787,6 +811,10 @@ impl WidgetRuntime {
             || opentaskbar_core::settings::resolve_widget_density(settings, "weather")
                 == WidgetDensityMode::Compact;
         self.weather_width = weather_width_dips(weather_compact);
+        let prayer_compact = setting_bool(settings, "PrayerCompactMode", false)
+            || opentaskbar_core::settings::resolve_widget_density(settings, "prayer")
+                == WidgetDensityMode::Compact;
+        self.prayer_width = prayer_width_dips(prayer_compact);
         let storage_primary_only = setting_bool(settings, "StorageCompactMode", false);
         let storage_density_compact =
             opentaskbar_core::settings::resolve_widget_density(settings, "storage")
@@ -928,6 +956,109 @@ impl WidgetRuntime {
                     Some(now + std::time::Duration::from_secs(120))
                 };
             }
+        }
+        if let Some(key) = self.prayer_key(settings)
+            && let Some(now_sec) = telemetry::now_unix_sec()
+        {
+            let key_fingerprint = key.fingerprint();
+            if self.prayer_last_key.as_deref() != Some(key_fingerprint.as_str()) {
+                // Location or method change: invalidate any in-flight worker for the old
+                // selection, reload the matching disk cache and re-arm the reminders.
+                self.prayer_last_key = Some(key_fingerprint);
+                self.pending_prayer_reminder = None;
+                let mut guard = self
+                    .prayer
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.generation = guard.generation.wrapping_add(1);
+                guard.release();
+                guard.load_from_disk(&key);
+                self.prayer_retry_at = None;
+                guard.reset_reminder_baseline();
+            }
+            let mut guard = self
+                .prayer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.reminder_lead
+                != settings
+                    .prayer_reminder_enabled
+                    .then_some(settings.prayer_reminder_lead_minutes)
+            {
+                guard.reset_reminder_baseline();
+                guard.reminder_lead = settings
+                    .prayer_reminder_enabled
+                    .then_some(settings.prayer_reminder_lead_minutes);
+            }
+            if guard.display_minute_due(now_sec) {
+                // Before tomorrow's Fajr the current period is yesterday's Isha: keep its
+                // instant so the pre-Fajr progress track has a real denominator.
+                if let Some(cache) = guard.cache.as_ref().filter(|c| c.is_valid()) {
+                    let fajr1 = cache.days[1].u[telemetry::PrayerPeriod::Fajr.index()];
+                    if now_sec.div_euclid(60) >= cache.days[0].u[5]
+                        && now_sec.div_euclid(60) < fajr1
+                    {
+                        guard.prior_isha_utc_min =
+                            Some(cache.days[0].u[telemetry::PrayerPeriod::Isha.index()]);
+                    }
+                }
+                // Automatic retrieval budget: one transaction while no valid pair can
+                // serve the next event (startup or both days exhausted), with the same
+                // 2-minute back-off as Weather while offline. The worker's attempt stamps
+                // keep the real network cost at one fetch per new city date.
+                let refresh = !guard.in_flight
+                    && self.prayer_retry_at.is_none_or(|at| now >= at)
+                    && guard.cache.as_ref().is_none_or(|cache| {
+                        telemetry::prayer_city_today(Some(&cache.tz), now_sec, cache.isha_offset())
+                            .is_none_or(|today| today != cache.days[0].d)
+                    });
+                // Reminder delivery: the first observation only initializes the crossing
+                // baseline, and each event is consumed exactly once even when the island
+                // cannot show it (Focus Mode or disabled island).
+                if settings.prayer_reminder_enabled
+                    && guard.consume_reminder_baseline()
+                    && let Some(cache) = guard.cache.as_ref().filter(|c| c.is_valid())
+                    && let Some((period, event_utc_sec)) = telemetry::prayer_reminder_due(
+                        cache,
+                        now_sec,
+                        settings.prayer_reminder_lead_minutes,
+                        guard.last_reminder,
+                    )
+                {
+                    let offset_min = cache.days.iter().find_map(|day| {
+                        let (utc_min, offset) = day.event(period);
+                        (utc_min * 60 == event_utc_sec).then_some(offset)
+                    });
+                    self.pending_prayer_reminder = Some(telemetry::PendingPrayerReminder {
+                        period,
+                        event_utc_sec,
+                        offset_min: offset_min.or_else(|| cache.isha_offset()).unwrap_or(0),
+                        lead_minutes: settings.prayer_reminder_lead_minutes,
+                    });
+                    guard.last_reminder = Some((event_utc_sec, period));
+                }
+                drop(guard);
+                if refresh {
+                    telemetry::request_prayer_refresh(
+                        &self.prayer,
+                        key,
+                        false,
+                        &self.prayer_live_update,
+                    );
+                    self.prayer_retry_at = Some(now + std::time::Duration::from_secs(120));
+                }
+            }
+        }
+        if self.prayer_last_key.is_some() && settings.prayer_location().is_none() {
+            let mut guard = self
+                .prayer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.release();
+            guard.generation = guard.generation.wrapping_add(1);
+            drop(guard);
+            self.prayer_last_key = None;
+            self.pending_prayer_reminder = None;
         }
         if settings.is_widget_enabled("bluetoothbattery") {
             // Wireless HID/GATT probes can take up to PROVIDER_TIMEOUT (1.2 s), so keep polling
@@ -1077,6 +1208,7 @@ impl WidgetRuntime {
         match canonical {
             "clock" => self.clock_width,
             "weather" => self.weather_width,
+            "prayer" => self.prayer_width,
             "stats" => stats_width_dips(self.stats_col_count),
             "storage" => self.storage_width,
             "bluetoothbattery" => self.bt_width,
@@ -1098,6 +1230,12 @@ impl WidgetRuntime {
                     || opentaskbar_core::settings::resolve_widget_density(settings, "weather")
                         == WidgetDensityMode::Compact;
                 weather_width_dips(compact)
+            }
+            "prayer" => {
+                let compact = setting_bool(settings, "PrayerCompactMode", false)
+                    || opentaskbar_core::settings::resolve_widget_density(settings, "prayer")
+                        == WidgetDensityMode::Compact;
+                prayer_width_dips(compact)
             }
             "stats" => stats_width_dips(self.stats_col_count),
             "storage" => {
@@ -1138,6 +1276,104 @@ impl WidgetRuntime {
         } else {
             width
         }
+    }
+
+    /// Normalized prayer request key, or `None` while the widget is disabled (Focus Mode
+    /// included) or the country/city selection is incomplete.
+    pub fn prayer_key(&self, settings: &DockSettings) -> Option<telemetry::PrayerRefreshKey> {
+        if !settings.is_widget_enabled("prayer") {
+            return None;
+        }
+        let (country, city) = settings.prayer_location()?;
+        Some(telemetry::PrayerRefreshKey::new(
+            country,
+            city,
+            settings.prayer_method_id(),
+        ))
+    }
+
+    /// Resolves the active prayer moment from the live cache; `None` while unconfigured,
+    /// no valid pair is loaded, or both cached days are exhausted (never borrowed from
+    /// another city's sky).
+    pub fn prayer_moment(&self, settings: &DockSettings) -> Option<telemetry::PrayerMoment> {
+        let now_sec = telemetry::now_unix_sec()?;
+        let key = self.prayer_key(settings)?;
+        let guard = self
+            .prayer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cache = guard
+            .cache
+            .as_ref()
+            .filter(|c| c.own_fingerprint() == key.fingerprint())?;
+        telemetry::compute_prayer_moment(cache, now_sec, guard.prior_isha_utc_min)
+    }
+
+    /// Active prayer period for the island sky; `None` while unconfigured or the
+    /// pair cannot serve a next event (the island then keeps its neutral chrome).
+    pub fn prayer_period(&self, settings: &DockSettings) -> Option<telemetry::PrayerPeriod> {
+        self.prayer_moment(settings).map(|m| m.period)
+    }
+
+    /// Snapshot of the loaded two-day pair for timetable rendering (flyout, island).
+    pub fn prayer_cache(&self, settings: &DockSettings) -> Option<telemetry::PrayerCache> {
+        let key = self.prayer_key(settings)?;
+        let guard = self
+            .prayer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .cache
+            .as_ref()
+            .filter(|c| c.is_valid() && c.own_fingerprint() == key.fingerprint())
+            .cloned()
+    }
+
+    /// Whether a retrieval transaction is currently running (drives the "fetching" status).
+    pub fn prayer_fetching(&self) -> bool {
+        self.prayer.lock().is_ok_and(|g| g.in_flight)
+    }
+
+    /// Locale key of the last failed retrieval, or `None` while data is usable.
+    pub fn prayer_error_status_key(&self) -> Option<&'static str> {
+        self.prayer
+            .lock()
+            .ok()
+            .and_then(|g| g.error.map(|e| e.status_key()))
+    }
+
+    /// Requests a manual refresh, gated by the shared 45-second cooldown. Returns
+    /// `false` (and touches nothing) while a transaction runs, the cooldown is active,
+    /// or no location is configured.
+    pub fn request_prayer_manual_refresh(&mut self, settings: &DockSettings) -> bool {
+        let Some(key) = self.prayer_key(settings) else {
+            return false;
+        };
+        let accepted = {
+            let mut guard = self
+                .prayer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let generation = guard.generation;
+            guard.accept_manual_refresh(generation)
+        };
+        if accepted {
+            self.prayer_retry_at = None;
+            telemetry::request_prayer_refresh(&self.prayer, key, true, &self.prayer_live_update);
+        }
+        accepted
+    }
+
+    /// Hands the accepted reminder to the dock for island delivery (single consumer).
+    pub(crate) fn take_pending_prayer_reminder(
+        &mut self,
+    ) -> Option<telemetry::PendingPrayerReminder> {
+        self.pending_prayer_reminder.take()
+    }
+
+    /// `true` when the user configured a prayer country/city (regardless of cache state).
+    pub fn prayer_configured(&self, settings: &DockSettings) -> bool {
+        settings.prayer_location().is_some()
     }
 
     /// `AudioWidget` wheel handler: 120 delta = ±5% with fractional remainder carried across

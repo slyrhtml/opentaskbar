@@ -840,6 +840,7 @@ mod height_parity_tests {
                     "compact={compact} dpi={dpi}"
                 );
                 let spec = FlyoutSpec {
+                    atmosphere: None,
                     title: String::new(),
                     subtitle: None,
                     width_dips: 314.0,
@@ -985,6 +986,7 @@ mod height_parity_tests {
             audio_block(32, false),
         ];
         let spec = FlyoutSpec {
+            atmosphere: None,
             title: "Title".to_owned(),
             subtitle: None,
             width_dips: 314.0,
@@ -1027,6 +1029,7 @@ mod height_parity_tests {
             },
         ];
         let spec = FlyoutSpec {
+            atmosphere: None,
             title: String::new(),
             subtitle: None,
             width_dips: 314.0,

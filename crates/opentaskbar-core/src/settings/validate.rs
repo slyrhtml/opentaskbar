@@ -94,7 +94,49 @@ pub fn contains_blank(values: &[String]) -> bool {
     values.iter().any(|value| value.trim().is_empty())
 }
 
+/// Aladhan calculation-method ids offered by the Prayer Times widget.
+/// `None` in `prayer_method` means auto (resolved from the country code).
+pub const PRAYER_METHOD_IDS: [u8; 9] = [3, 2, 5, 1, 4, 11, 12, 13, 14];
+/// Reminder lead minutes offered by the drawer selector (`0` = at prayer time).
+pub const PRAYER_REMINDER_LEADS: [u8; 4] = [0, 5, 10, 15];
+
 impl DockSettings {
+    /// Normalizes imported prayer fields: upper-cased two-letter ISO country, trimmed
+    /// city, unknown calculation method reset to auto, unknown lead reset to zero.
+    /// Matches the reference behaviour where an invalid import value never rejects the
+    /// whole settings file.
+    pub fn normalize_prayer_fields(&mut self) {
+        let country = self.prayer_country.trim();
+        self.prayer_country =
+            if country.len() == 2 && country.chars().all(|c| c.is_ascii_alphabetic()) {
+                country.to_ascii_uppercase()
+            } else {
+                String::new()
+            };
+        self.prayer_city = self.prayer_city.trim().chars().take(80).collect();
+        if self
+            .prayer_method
+            .is_some_and(|m| !PRAYER_METHOD_IDS.contains(&m))
+        {
+            self.prayer_method = None;
+        }
+        if !PRAYER_REMINDER_LEADS.contains(&self.prayer_reminder_lead_minutes) {
+            self.prayer_reminder_lead_minutes = 0;
+        }
+    }
+
+    /// The validated Aladhan calculation method, or `None` while auto is selected.
+    pub fn prayer_method_id(&self) -> Option<u8> {
+        self.prayer_method.filter(|m| PRAYER_METHOD_IDS.contains(m))
+    }
+
+    /// The configured prayer location, or `None` while country or city is unset.
+    pub fn prayer_location(&self) -> Option<(&str, &str)> {
+        let country = self.prayer_country.trim();
+        let city = self.prayer_city.trim();
+        (!country.is_empty() && !city.is_empty()).then_some((country, city))
+    }
+
     pub(crate) fn extra_f64(&self, key: &str, default: f64) -> f64 {
         self.extra
             .get(key)
@@ -425,6 +467,20 @@ impl DockSettings {
         }
         if self.weather_city.len() > 80 {
             errors.push("WeatherCityTooLong");
+        }
+        // Prayer fields are normalized on import (`normalize_prayer_fields`), so an invalid
+        // method/lead here means a hand-edited or corrupted file.
+        if self
+            .prayer_method
+            .is_some_and(|m| !PRAYER_METHOD_IDS.contains(&m))
+        {
+            errors.push("PrayerMethodInvalid");
+        }
+        if !PRAYER_REMINDER_LEADS.contains(&self.prayer_reminder_lead_minutes) {
+            errors.push("PrayerReminderLeadInvalid");
+        }
+        if self.prayer_city.len() > 80 || self.prayer_country.len() > 2 {
+            errors.push("PrayerLocationTooLong");
         }
         if !(15..=300).contains(&self.wireless_battery_poll_seconds) {
             errors.push("WirelessPollOutOfRange");

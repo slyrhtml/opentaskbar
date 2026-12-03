@@ -1459,6 +1459,253 @@ impl DcompEngine {
                 return Ok(());
             }
 
+            if let (Some(prayer), Some(cols)) = (r.prayer, layout.clock.as_ref()) {
+                let ink_v = if r.is_dark { 255 } else { 18 };
+                let fg = dc.CreateSolidColorBrush(&color_rgba(ink_v, ink_v, ink_v, 1.0), None)?;
+                let l = pl + 10.0;
+                let c = cols.time_rect.2;
+                let q = cols.cal_header.0;
+                let right = pr - 10.0;
+                let t = pt + 4.0;
+                let b = pb - 6.0;
+                let measure_w = |text: &str, fmt: &IDWriteTextFormat, h: f32| -> f32 {
+                    if text.is_empty() {
+                        return 0.0;
+                    }
+                    let wtxt: Vec<u16> = text.encode_utf16().collect();
+                    if let Ok(tl) =
+                        self.dwrite_factory
+                            .CreateTextLayout(&wtxt, fmt, 400.0, h.max(12.0))
+                    {
+                        let mut metrics = DWRITE_TEXT_METRICS::default();
+                        if tl.GetMetrics(&mut metrics).is_ok() {
+                            return metrics.widthIncludingTrailingWhitespace.ceil();
+                        }
+                    }
+                    0.0
+                };
+
+                // 1. Left column: next event, dynamic-size local time, countdown pill, city,
+                // compact refresh/choose-city action button, current period & accent progress.
+                let fmt_next = self.cached_text_format(
+                    design::fonts::scaled_size(12.5).min(15.0),
+                    true,
+                    1,
+                )?;
+                let time_pt = match r.spec.headline.chars().count() {
+                    0..=5 => 25.0,
+                    6..=8 => 20.5,
+                    _ => 17.5,
+                };
+                let fmt_time = self.cached_text_format(
+                    design::fonts::scaled_size(time_pt).min(27.0),
+                    true,
+                    1,
+                )?;
+                let fmt_cd = self.cached_text_format(
+                    design::fonts::scaled_size(9.5).min(13.0),
+                    true,
+                    0,
+                )?;
+                let fmt_city = self.cached_text_format(
+                    design::fonts::scaled_size(11.5).min(14.5),
+                    false,
+                    1,
+                )?;
+                let fmt_cur = self.cached_text_format(
+                    design::fonts::scaled_size(10.0).min(12.5),
+                    false,
+                    1,
+                )?;
+
+                draw_text(&r.spec.subtitle, &fmt_next, local((l, t + 3.0, c, t + 23.0)), &fg);
+                draw_text(&r.spec.headline, &fmt_time, local((l, t + 24.0, c, t + 59.0)), &fg);
+
+                let pill_fill = dc.CreateSolidColorBrush(
+                    &color_rgba(ink_v, ink_v, ink_v, if r.is_dark { 0.08 } else { 0.06 }),
+                    None,
+                )?;
+                if !prayer.countdown.is_empty() {
+                    let cd_w = (measure_w(&prayer.countdown, &fmt_cd, 18.0) + 12.0)
+                        .min((c - l).max(24.0));
+                    let cd_rc = local((l, t + 63.0, l + cd_w, t + 81.0));
+                    dc.FillRoundedRectangle(&rounded(cd_rc, 6.0), &pill_fill);
+                    draw_text(&prayer.countdown, &fmt_cd, cd_rc, &fg);
+                }
+
+                let city_bottom = (t + 105.0).min(b - 53.0);
+                if city_bottom > t + 88.0 {
+                    draw_text(
+                        &prayer.city,
+                        &fmt_city,
+                        local((l, t + 86.0, c, city_bottom)),
+                        &fg,
+                    );
+                }
+
+                if let Some(&btn_rect) = layout.buttons.first() {
+                    let brc = local(btn_rect);
+                    let hovered = r.hovered_button == Some(0);
+                    let pressed = r.pressed_button == Some(0);
+                    let bg_alpha = if pressed {
+                        if r.is_dark { 0.22 } else { 0.16 }
+                    } else if hovered {
+                        if r.is_dark { 0.14 } else { 0.10 }
+                    } else if r.is_dark {
+                        0.07
+                    } else {
+                        0.06
+                    };
+                    let btn_bg = dc.CreateSolidColorBrush(
+                        &color_rgba(ink_v, ink_v, ink_v, bg_alpha),
+                        None,
+                    )?;
+                    let btn_r = ((brc.right - brc.left).min(brc.bottom - brc.top) * 0.5).max(4.0);
+                    dc.FillRoundedRectangle(&rounded(brc, btn_r), &btn_bg);
+                    let glyph = if prayer.configured {
+                        "\u{E72C}"
+                    } else {
+                        "\u{E713}"
+                    };
+                    draw_fluent_str_d2d(
+                        self,
+                        dc,
+                        glyph,
+                        brc,
+                        11.5,
+                        (ink_v, ink_v, ink_v),
+                        1.0,
+                    )?;
+                }
+
+                draw_text(&prayer.current, &fmt_cur, local(cols.progress_label), &fg);
+                if let Some(ratio) = prayer.progress {
+                    let track = dc.CreateSolidColorBrush(
+                        &color_rgba(ink_v, ink_v, ink_v, if r.is_dark { 0.16 } else { 0.12 }),
+                        None,
+                    )?;
+                    let bar = local(cols.progress_bar);
+                    let bar_r = ((bar.bottom - bar.top) * 0.5).max(1.5);
+                    dc.FillRoundedRectangle(&rounded(bar, bar_r), &track);
+                    let fill_w = (bar.right - bar.left) * ratio.clamp(0.0, 1.0);
+                    if fill_w >= 1.0 {
+                        let fill = dc.CreateSolidColorBrush(
+                            &color_rgba(prayer.accent.0, prayer.accent.1, prayer.accent.2, 0.95),
+                            None,
+                        )?;
+                        dc.PushAxisAlignedClip(
+                            &bar,
+                            windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        );
+                        dc.FillRoundedRectangle(
+                            &rounded(
+                                D2D_RECT_F {
+                                    right: (bar.left + fill_w.max(bar_r * 2.0)).min(bar.right),
+                                    ..bar
+                                },
+                                bar_r,
+                            ),
+                            &fill,
+                        );
+                        dc.PopAxisAlignedClip();
+                    }
+                }
+
+                // 2. Vertical separator and right column six-event schedule.
+                if !r.spec.rows.is_empty() {
+                    let div_brush = dc.CreateSolidColorBrush(
+                        &color_rgba(ink_v, ink_v, ink_v, if r.is_dark { 0.10 } else { 0.08 }),
+                        None,
+                    )?;
+                    let dx = cols.divider_x - pl;
+                    dc.DrawLine(
+                        Vector2 {
+                            X: dx,
+                            Y: (t + 6.0) - pt,
+                        },
+                        Vector2 {
+                            X: dx,
+                            Y: (b - 4.0).max(t + 16.0) - pt,
+                        },
+                        &div_brush,
+                        1.0,
+                        None,
+                    );
+
+                    let fmt_hdr = self.cached_text_format(
+                        design::fonts::scaled_size(11.0).min(14.0),
+                        true,
+                        1,
+                    )?;
+                    draw_text(&prayer.day, &fmt_hdr, local((q, t + 1.0, right, t + 25.0)), &fg);
+                    let rule_y = (t + 26.0) - pt;
+                    dc.DrawLine(
+                        Vector2 { X: q - pl, Y: rule_y },
+                        Vector2 { X: right - pl, Y: rule_y },
+                        &div_brush,
+                        1.0,
+                        None,
+                    );
+
+                    let pitch = ((b - t - 29.0) / 6.0).max(12.0);
+                    let name_em = design::fonts::scaled_size(11.5)
+                        .min(((pitch - 4.0) / 1.35).max(8.0));
+                    let time_em = design::fonts::scaled_size(10.5)
+                        .min(((pitch - 4.0) / 1.35).max(8.0));
+                    let fmt_name = self.cached_text_format(name_em, false, 1)?;
+                    let fmt_val = self.cached_text_format(time_em, false, 2)?;
+                    let fmt_val_b = self.cached_text_format(time_em, true, 2)?;
+                    let widest_time = r
+                        .spec
+                        .rows
+                        .iter()
+                        .map(|row| measure_w(&row.value, &fmt_val_b, pitch))
+                        .fold(0.0f32, f32::max);
+                    let time_col_left = (right - 6.0 - widest_time).max(q + 36.0);
+                    let name_col_right = (time_col_left - 8.0).max(q + 18.0);
+                    let cur_tick_brush = dc.CreateSolidColorBrush(
+                        &color_rgba(prayer.accent.0, prayer.accent.1, prayer.accent.2, 0.95),
+                        None,
+                    )?;
+
+                    for (i, row) in r.spec.rows.iter().take(6).enumerate() {
+                        let y = t + 29.0 + i as f32 * pitch;
+                        if prayer.next_row == Some(i) {
+                            dc.FillRoundedRectangle(
+                                &rounded(local((q, y, right, y + pitch)), 5.0),
+                                &pill_fill,
+                            );
+                        }
+                        if prayer.current_row == Some(i) {
+                            let tick_top = y + (pitch - 8.0).max(2.0) * 0.5;
+                            let tick_h = 8.0f32.min((pitch - 2.0).max(2.0));
+                            dc.FillRoundedRectangle(
+                                &rounded(local((q + 1.5, tick_top, q + 3.5, tick_top + tick_h)), 1.0),
+                                &cur_tick_brush,
+                            );
+                        }
+                        draw_text(
+                            &row.label,
+                            &fmt_name,
+                            local((q + 6.0, y, name_col_right, y + pitch)),
+                            &fg,
+                        );
+                        let val_fmt = if prayer.next_row == Some(i) {
+                            &fmt_val_b
+                        } else {
+                            &fmt_val
+                        };
+                        draw_text(
+                            &row.value,
+                            val_fmt,
+                            local((time_col_left, y, right - 6.0, y + pitch)),
+                            &fg,
+                        );
+                    }
+                }
+                dc.SetTransform(&prev);
+                return Ok(());
+            }
             if let (Some(clock), Some(clock_layout)) = (r.clock, layout.clock.as_ref()) {
                 // 1. Left column: large tabular time, full weekday, full date, timezone +
                 // compact settings icon button, and slim day-progress bar.

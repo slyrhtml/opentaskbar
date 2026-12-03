@@ -30,6 +30,7 @@ fn keyboard_actions_respect_target_type_and_live_slider_values() {
     let volume = HitTarget::slider(3, rect, false);
     let seek = HitTarget::slider(4, rect, true);
     let spec = FlyoutSpec {
+        atmosphere: None,
         title: String::new(),
         subtitle: None,
         width_dips: 240.0,
@@ -125,6 +126,7 @@ fn audio_slider_section_emits_draggable_slider_targets() {
     };
     for (compact, slider_id) in [(true, 101u32), (false, 103u32)] {
         let spec = FlyoutSpec {
+            atmosphere: None,
             title: String::new(),
             subtitle: None,
             width_dips: 320.0,
@@ -225,6 +227,7 @@ fn c2_blocks_have_the_agreed_field_signatures() {
         },
     ];
     let spec = FlyoutSpec {
+        atmosphere: None,
         title: "C2".to_owned(),
         subtitle: None,
         width_dips: 320.0,
@@ -532,6 +535,7 @@ fn stack_flyout_allows_outside_dismiss_and_suppresses_immediate_reopen() {
 #[test]
 fn redesigned_flyout_blocks_layout_without_truncation() {
     let spec = FlyoutSpec {
+        atmosphere: None,
         title: "Redesign".to_owned(),
         subtitle: Some("Sub".to_owned()),
         width_dips: 332.0,
@@ -615,12 +619,14 @@ fn live_timer_is_separate_from_animation_and_dismiss() {
     // Behavioural check of the exact path the timer drives: an Update
     // outcome produces a new spec, Close produces none.
     let base = FlyoutSpec {
+        atmosphere: None,
         title: "clock".to_owned(),
         subtitle: None,
         width_dips: 300.0,
         blocks: Vec::new(),
     };
     let rebuilt = FlyoutSpec {
+        atmosphere: None,
         title: "clock".to_owned(),
         subtitle: None,
         width_dips: 300.0,
@@ -642,6 +648,7 @@ fn live_timer_is_separate_from_animation_and_dismiss() {
 #[test]
 fn live_update_event_rebuilds_the_widget_spec() {
     let spec = FlyoutSpec {
+        atmosphere: None,
         title: "clock".to_owned(),
         subtitle: None,
         width_dips: 300.0,
@@ -680,12 +687,14 @@ fn live_tick_keeps_the_navigated_calendar_month() {
             day_id_base: 100,
         };
     let current = FlyoutSpec {
+        atmosphere: None,
         title: String::new(),
         subtitle: None,
         width_dips: 316.0,
         blocks: vec![calendar(2025, 3, Some((2025, 3, 14)))],
     };
     let mut next = FlyoutSpec {
+        atmosphere: None,
         title: String::new(),
         subtitle: None,
         width_dips: 316.0,
@@ -806,6 +815,7 @@ fn viewport_culling_skips_offscreen_rows_and_keeps_visible_rows() {
         })
         .collect();
     let spec = FlyoutSpec {
+        atmosphere: None,
         title: "Downloads".to_owned(),
         subtitle: Some(r"C:\Users\Me\Downloads".to_owned()),
         width_dips: 320.0,

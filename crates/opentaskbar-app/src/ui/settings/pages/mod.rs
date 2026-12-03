@@ -6,6 +6,7 @@ pub mod backup_ui;
 pub mod displays;
 pub mod dock;
 pub mod island;
+pub mod prayer;
 pub mod preferences;
 pub mod search;
 pub mod themes;

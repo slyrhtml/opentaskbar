@@ -144,6 +144,20 @@ fn dynamic_width_helpers_adapt_to_settings_and_counts() {
     assert!(clock_width_dips(&s) <= 122.0);
     assert_eq!(weather_width_dips(false), 196.0);
     assert_eq!(weather_width_dips(true), 152.0);
+    assert_eq!(prayer_width_dips(false), 152.0);
+    assert_eq!(prayer_width_dips(true), 90.0);
     assert!(storage_width_dips(2, false) > storage_width_dips(1, true));
     assert!(bluetooth_width_dips(2) > bluetooth_width_dips(0));
+}
+
+#[test]
+fn prayer_descriptor_has_expected_category_inline_settings_and_search() {
+    let opt = WidgetOption::for_id("prayer").expect("prayer catalog descriptor");
+    assert_eq!(opt.descriptor.category, "Time & Weather");
+    assert!(opt.live_preview);
+    assert!(widget_has_inline_settings("prayer"));
+    assert!(widget_has_flyout("prayer"));
+    assert!(opt.matches_search("namaz"));
+    assert!(opt.matches_search("prayer"));
+    assert_eq!(canonical_widget_id("Prayer"), "prayer");
 }

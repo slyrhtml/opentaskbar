@@ -2,6 +2,7 @@ use super::*;
 
 const EXPECTED_BUILTIN_CATALOG_WIDGETS: &[(&str, &str)] = &[
     ("clock", "Time & Weather"),
+    ("prayer", "Time & Weather"),
     ("weather", "Time & Weather"),
     ("dayprogress", "Time & Weather"),
     ("stopwatch", "Time & Weather"),
@@ -1170,10 +1171,17 @@ fn island_detail_spec_covers_builtin_catalog_widgets_with_localized_titles() {
                 3,
                 "media must expose 3 transport actions"
             );
+        } else if id == "prayer" {
+            assert_eq!(
+                spec.actions.len(),
+                1,
+                "prayer must expose 1 primary action (Choose a city / Refresh)"
+            );
         } else {
             assert!(!spec.rows.is_empty(), "rows must not be empty for {id}");
         }
-        assert!(spec.rows.len() <= 4, "too many rows for {id}");
+        let max_rows = if id == "prayer" { 6 } else { 4 };
+        assert!(spec.rows.len() <= max_rows, "too many rows for {id}");
         assert!(spec.actions.len() <= 3, "too many actions for {id}");
         assert_eq!(spec.has_full_flyout, widget_has_flyout(id));
     }

@@ -221,6 +221,7 @@ pub fn build_app_groups_flyout_spec(
 
     (
         FlyoutSpec {
+            atmosphere: None,
             title: loc::t("AppGroups"),
             subtitle: None,
             width_dips: 316.0,
@@ -767,6 +768,48 @@ impl WidgetRuntime {
 
         if let Some(ai) = telemetry::ai_provider_meta(id) {
             return self.build_ai_island_detail(ai, settings);
+        }
+        if id == "prayer" {
+            let configured = settings.prayer_location().is_some();
+            let actions = vec![act(
+                "refresh",
+                loc::t(if configured {
+                    "AiUsageRefresh"
+                } else {
+                    "PrayerChooseCity"
+                }),
+                true,
+            )];
+            if let Some(moment) = self.prayer_moment(settings)
+                && let Some(cache) = self.prayer_cache(settings)
+            {
+                let day = &cache.days[moment.next_day_index];
+                let time = |p| {
+                    let (utc, o) = day.event(p);
+                    telemetry::format_prayer_time(utc, o, settings.clock_24_hour)
+                };
+                return make_spec(
+                    time(moment.next),
+                    format!("{} · {}", loc::t("PrayerNext"), moment.next.localized()),
+                    telemetry::PrayerPeriod::ALL
+                        .into_iter()
+                        .map(|p| row(p.localized(), time(p), None))
+                        .collect(),
+                    actions,
+                );
+            }
+            return make_spec(
+                "—".to_owned(),
+                loc::t(if !configured {
+                    "PrayerChooseCity"
+                } else if self.prayer_fetching() {
+                    "PrayerStatusFetching"
+                } else {
+                    "PrayerUnavailable"
+                }),
+                vec![],
+                actions,
+            );
         }
 
         let mut spec = match id {
@@ -1444,6 +1487,14 @@ impl WidgetRuntime {
             };
         }
         match (id, action_id) {
+            ("prayer", "refresh") => {
+                if settings.prayer_location().is_some() {
+                    self.request_prayer_manual_refresh(settings);
+                } else {
+                    crate::dock::spawn_settings_for_widget("prayer");
+                }
+                true
+            }
             ("clock", "open_settings") => {
                 pins::launch("ms-settings:dateandtime".to_owned());
                 true

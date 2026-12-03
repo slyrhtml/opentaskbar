@@ -77,6 +77,7 @@ pub enum NotificationMirrorMode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IslandNotification {
+    pub prayer_reminder: bool,
     /// Mirror-local, monotonically increasing ID.
     pub id: u64,
     pub app_name: String,
@@ -393,6 +394,7 @@ impl NotificationMirror {
         self.cooldowns.push_back((key, now));
 
         let notification = IslandNotification {
+            prayer_reminder: false,
             id: self.next_id,
             app_name,
             title,
@@ -513,6 +515,7 @@ fn msix_worker_loop(rx: Receiver<()>, shared: Arc<MsixWorkerShared>) {
                 queue.pop_front();
             }
             queue.push_back(IslandNotification {
+                prayer_reminder: false,
                 id: 0,
                 app_name: candidate.app_name,
                 title: candidate.title,

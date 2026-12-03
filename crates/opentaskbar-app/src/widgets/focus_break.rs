@@ -319,6 +319,7 @@ pub fn build_focus_flyout(session: &FocusSession, is_dark: bool) -> FlyoutSpec {
     let phase_glyph = if is_break { 0xE708 } else { 0xE7C8 };
 
     FlyoutSpec {
+        atmosphere: None,
         title: String::new(),
         subtitle: None,
         width_dips: 316.0,

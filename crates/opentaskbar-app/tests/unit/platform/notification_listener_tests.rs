@@ -9,6 +9,7 @@ fn pending_queue_recovers_from_poison_and_reports_contention() {
     let _ = std::thread::spawn(move || {
         let mut guard = poisoner.lock().unwrap();
         guard.push_back(IslandNotification {
+            prayer_reminder: false,
             id: 0,
             app_name: "app".to_owned(),
             title: "t".to_owned(),
@@ -144,6 +145,7 @@ fn drain_worker_pending_is_non_blocking_and_respects_filters() {
         fallback_to_shell: AtomicBool::new(false),
         pending: Mutex::new(VecDeque::from([
             IslandNotification {
+                prayer_reminder: false,
                 id: 0,
                 app_name: "MutedApp".to_owned(),
                 title: "Ignored".to_owned(),
@@ -152,6 +154,7 @@ fn drain_worker_pending_is_non_blocking_and_respects_filters() {
                 target_hwnd: 0,
             },
             IslandNotification {
+                prayer_reminder: false,
                 id: 0,
                 app_name: "Mail".to_owned(),
                 title: "Invoice".to_owned(),

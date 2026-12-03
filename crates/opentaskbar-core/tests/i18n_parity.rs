@@ -23,7 +23,7 @@ const LANGS: &[&str] = &[
     "ru-RU", "tr-TR", "uk-UA", "zh-CN",
 ];
 
-const EXPECTED_KEY_COUNT: usize = 1975;
+const EXPECTED_KEY_COUNT: usize = 2014;
 
 const C3_NEW_KEYS: &[&str] = &[
     // Window picker and magnification labels.
@@ -80,6 +80,36 @@ const C3_NEW_KEYS: &[&str] = &[
     "ProfileHiddenApps",
     // Replacements for the remaining user-visible English literals.
     "PlacementInWidgets",
+    // Prayer Times widget (Aladhan catalogue, periods, methods, reminders, a11y).
+    "WidgetPrayer",
+    "PrayerFajr",
+    "PrayerSunrise",
+    "PrayerDhuhr",
+    "PrayerAsr",
+    "PrayerMaghrib",
+    "PrayerIsha",
+    "PrayerNext",
+    "PrayerCurrent",
+    "PrayerRemaining",
+    "PrayerUnavailable",
+    "PrayerChooseCity",
+    "PrayerMethodLabel",
+    "PrayerMethodAuto",
+    "PrayerReminders",
+    "PrayerRemindersDesc",
+    "PrayerReminderAtTime",
+    "PrayerReminderLead5",
+    "PrayerReminderLead10",
+    "PrayerReminderLead15",
+    "PrayerReminderTitleLead",
+    "PrayerCityLabel",
+    "PrayerCountryLabel",
+    "PrayerStatusFetching",
+    "PrayerStatusCooldown",
+    "PrayerStatusCached",
+    "PrayerA11yNext",
+    "PrayerA11yCurrent",
+    "PrayerDismiss",
     "OpenLocation",
     "GpuEngine",
     // Searchable country/city pickers and automatic geolocation status.
